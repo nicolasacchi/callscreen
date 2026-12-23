@@ -1,0 +1,72 @@
+<% content_for :title, t("admin.nav.calls") %>
+<h1><%= t("admin.nav.calls") %><%= " — #{viewing_tenant.display_name}" if super_admin? && params[:tenant_id].present? %></h1>
+
+<div class="toolbar">
+  <%= form_tag admin_calls_path, method: :get, style: "display: flex; gap: 0.5rem; align-items: center;" do %>
+    <input type="text" name="q" value="<%= params[:q] %>" placeholder="<%= t("admin.calls.search_placeholder") %>" aria-label="<%= t("admin.calls.search_label") %>">
+    <select name="status" aria-label="<%= t("admin.calls.status_filter_label") %>" onchange="this.form.submit()">
+      <option value=""><%= t("admin.calls.all_statuses") %></option>
+      <% Call.statuses.keys.each do |s| %>
+        <option value="<%= s %>" <%= "selected" if params[:status] == s %>><%= call_status_label(s).upcase_first %></option>
+      <% end %>
+    </select>
+    <% if super_admin? %>
+      <select name="tenant_id" aria-label="<%= t("admin.calls.tenant_filter_label") %>" onchange="this.form.submit()">
+        <option value=""><%= t("admin.calls.my_calls", name: current_tenant.display_name) %></option>
+        <% Tenant.order(:name).each do |tenant| %>
+          <option value="<%= tenant.id %>" <%= "selected" if params[:tenant_id].to_s == tenant.id.to_s %>>
+            <%= tenant.display_name %>
+          </option>
+        <% end %>
+      </select>
+    <% end %>
+    <button type="submit" class="btn btn-sm"><%= t("admin.actions.filter") %></button>
+  <% end %>
+</div>
+
+<% if @calls.none? %>
+  <div class="empty-state">
+    <%= (params[:q].present? || params[:status].present?) ? t("admin.calls.empty_filtered") : t("admin.calls.empty") %>
+  </div>
+<% else %>
+<table>
+  <thead>
+    <tr>
+      <th><%= t("admin.columns.time") %></th>
+      <th><%= t("admin.columns.from") %></th>
+      <th><%= t("admin.columns.status") %></th>
+      <th><%= t("admin.calls.screening") %></th>
+      <th><%= t("admin.calls.voicemail") %></th>
+      <th><%= t("admin.columns.duration") %></th>
+      <th><%= t("admin.calls.confidence") %></th>
+    </tr>
+  </thead>
+  <tbody>
+    <% @calls.each do |call| %>
+      <tr>
+        <td><%= link_to admin_time(call.created_at), admin_call_path(call) %></td>
+        <td>
+          <% if call.contact %>
+            <%= link_to call.contact_name, admin_contact_path(call.contact) %>
+            <br><small><%= phone_link(call.from_number) %></small>
+          <% else %>
+            <%= phone_link(call.from_number) %>
+          <% end %>
+        </td>
+        <td>
+          <%= call_status_badge(call.status) %>
+          <% if call.unattributed %>
+            <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: var(--warning);" title="<%= t("admin.calls.unattributed_hint") %>"><%= t("admin.calls.unattributed") %></span>
+          <% end %>
+        </td>
+        <td class="truncate"><%= truncate(call.screening_transcript, length: 60) %></td>
+        <td class="truncate"><%= truncate(call.voicemail_transcript, length: 60) %></td>
+        <td><%= call.duration_seconds ? t("admin.calls.seconds", value: call.duration_seconds) : "-" %></td>
+        <td><%= call.confidence_pct ? "#{call.confidence_pct}%" : "-" %></td>
+      </tr>
+    <% end %>
+  </tbody>
+</table>
+<% end %>
+
+<%= render "admin/shared/pagination" %>

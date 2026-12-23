@@ -1,0 +1,37 @@
+it:
+  admin:
+    costs:
+      periods:
+        "7d": "7 giorni"
+        "30d": "30 giorni"
+        "90d": "90 giorni"
+      # Sunday first, matching the day index of the heatmap.
+      weekdays: ["Domenica", "Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato"]
+      weekdays_short: ["dom", "lun", "mar", "mer", "gio", "ven", "sab"]
+      index:
+        title: "Costi"
+        scope: "Ambito:"
+        all_tenants: "Tutti i tenant"
+        one_tenant: "Tenant: %{name}"
+        view_all: "vedi tutti i tenant"
+        total: "Totale (%{days} giorni)"
+        telnyx: "Voce Telnyx"
+        llm: "LLM OpenRouter"
+        per_call: "$ / chiamata"
+        calls_count:
+          one: "%{count} chiamata"
+          other: "%{count} chiamate"
+        month_to_date: "Mese in corso"
+        daily_spend: "Spesa giornaliera (%{days} giorni)"
+        top_contacts: "Contatti con più spesa"
+        caller: "Chiamante"
+        spend: "Spesa"
+        anonymous: "(anonimo)"
+        no_spend: "Nessuna spesa in questo periodo."
+        time_pattern: "Distribuzione per ora"
+        heatmap_note: "Ore nel fuso %{zone}. Più intenso = spesa maggiore."
+        per_tenant: "Riepilogo per tenant"
+        tenant: "Tenant"
+        calls: "Chiamate"
+        deleted: "(eliminato)"
+        footnote_html: "I costi sono calcolati a %{voice}/min per la voce Telnyx e %{input}/M token in ingresso + %{output}/M in uscita per OpenRouter. Puoi cambiarli con <code>CALLSCREEN_TELNYX_USD_PER_MIN</code>, <code>CALLSCREEN_MOONSHOT_INPUT_USD_PER_1M</code>, <code>CALLSCREEN_MOONSHOT_OUTPUT_USD_PER_1M</code>. Per le chiamate più vecchie il costo Telnyx è stimato (durata della registrazione, non durata fatturata); per quelle nuove si usano direttamente <code>answered_at</code> e <code>hung_up_at</code>."

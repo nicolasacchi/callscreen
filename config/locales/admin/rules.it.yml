@@ -1,0 +1,50 @@
+it:
+  admin:
+    rules:
+      types:
+        prefix: "Prefisso"
+        keyword: "Parola chiave"
+        regex: "Regex"
+      type_values:
+        prefix: "prefisso"
+        keyword: "parola chiave"
+        regex: "regex"
+      rule_actions:
+        allow: "Consenti"
+        block: "Blocca"
+      rule_action_values:
+        allow: "consenti"
+        block: "blocca"
+      index:
+        title: "Regole"
+        new: "Nuova regola"
+        empty: "Ancora nessuna regola. Una regola blocca o consente le chiamate in base al prefisso o al formato del numero, oppure blocca una chiamata se la trascrizione contiene una parola chiave. Inizia da «Nuova regola»."
+        type: "Tipo"
+        value: "Valore"
+        action: "Azione"
+        active: "Attiva"
+        priority: "Priorità"
+        hits: "Attivazioni"
+        description: "Descrizione"
+        confirm_delete: "Eliminare questa regola?"
+      new:
+        title: "Nuova regola"
+      edit:
+        title: "Modifica regola"
+      form:
+        type: "Tipo"
+        select_type: "Scegli il tipo..."
+        value: "Valore (prefisso telefonico, parola chiave o regex)"
+        value_placeholder: "+3902 oppure telemarketing oppure ^\\+39(02|06).*"
+        action: "Azione"
+        priority: "Priorità (più alta = controllata prima)"
+        description: "Descrizione"
+        active: "Attiva"
+        create: "Crea regola"
+        update: "Aggiorna regola"
+      create:
+        done: "Regola creata."
+      update:
+        done: "Regola aggiornata."
+      destroy:
+        done: "Regola eliminata."

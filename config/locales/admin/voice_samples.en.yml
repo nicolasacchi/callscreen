@@ -1,0 +1,65 @@
+en:
+  admin:
+    voice_samples:
+      title: "Personal voice (clone)"
+      intro_html: >-
+        Upload a 10–30 second sample of your own voice. The screener can then
+        greet your callers with <strong>your voice</strong> instead of the default
+        Kokoro voice. Powered by Chatterbox TTS.
+      current_sample: "Current sample:"
+      consent_recorded: "Consent recorded %{time}"
+      rendered: "✓ Cloned audio rendered %{time}"
+      not_rendered: "⏳ Not rendered yet. A render is queued when you upload a sample with consent; if the audio has not appeared after a few minutes, press “Re-render now”."
+      render_now: "Re-render now"
+      remove: "Remove sample + clone"
+      remove_confirm: "Delete the voice sample and all cloned audio? Default Kokoro voice will be restored."
+      empty: "No voice sample uploaded yet. Use the form below to add one."
+      file: "Voice sample (WAV / MP3 / M4A, ≤ 30s, ≤ 5 MB)"
+      file_hint: >-
+        Tips: speak naturally for 15–30 seconds, single speaker, no background music.
+        Quality of the clone scales with the quality of your sample.
+      consent_html: >-
+        <strong>I consent to my voice being synthesized to greet callers.</strong>
+        I acknowledge that the synthetic clone may be imperfect and that the screener
+        may use this voice for any incoming call until I disable it.
+      upload: "Upload sample"
+      options:
+        title: "Voice options"
+        clone_voice: "My cloned voice"
+        use_clone: "Use my cloned voice for callers (when rotation is OFF)"
+        sample_needed: "Upload a voice sample first to enable."
+        rotation: "Round-robin: rotate through several voices, one per call"
+        rotation_hint_html: >-
+          When ON, each incoming call uses the next voice in the list below. Overrides
+          both the cloned voice and the default voice selectors. Counter persists across
+          deploys; current position: <code>%{position}</code>.
+        rotation_voices: "Voices to include in the rotation:"
+        rotation_voices_hint_html: >-
+          For each English caller (auto-detected), Italian voices in the rotation are
+          automatically swapped to their English counterpart (<code>if_sara→af_heart</code>,
+          <code>im_nicola→am_michael</code>) so the language always matches.
+      pool:
+        title: "Default phrase pool"
+        phrases: "Default-pool phrases (filtered by time-of-day at call time):"
+        add_more_html: "Add more under %{link}."
+        times_of_day:
+          any: "any"
+          morning: "morning"
+          afternoon: "afternoon"
+          evening: "evening"
+          night: "night"
+      flash:
+        file_missing: "Choose a WAV or MP3 file to upload."
+        too_large: "File too large (max %{max} MB)."
+        unsupported_type: "Unsupported file type: %{type}. Allowed: WAV, MP3, M4A."
+        unknown_type: "unknown"
+        not_audio: "File content is not recognizable WAV, MP3, or M4A audio."
+        too_long: "Audio too long: %{duration}s (max %{max}s)."
+        duration: "%{seconds}s"
+        unknown_duration: "unknown duration"
+        uploaded: "Voice sample uploaded (%{duration}). Rendering your cloned voice in the background; once it is ready, tick it again in the rotation if you had it there."
+        uploaded_without_consent: "Voice sample uploaded (%{duration}). Tick the consent box and upload again to have it rendered."
+        removed: "Voice sample + clone removed; default Kokoro voice restored."
+        sample_required: "Upload a voice sample before requesting a render."
+        consent_required: "Confirm consent for the voice sample before requesting a render."
+        render_queued: "Your cloned voice is queued for rendering. It can take several minutes; this page shows when it is ready. If it never appears, this server cannot render voices itself: ask whoever runs it to start the render by hand."

@@ -1,0 +1,98 @@
+it:
+  admin:
+    tenants:
+      new: "Nuovo tenant"
+      edit: "Modifica %{name}"
+      view: "Apri"
+      created: "Tenant %{name} creato."
+      updated: "Tenant aggiornato."
+      deleted: "Tenant eliminato."
+      default_not_deletable: "Il tenant predefinito non si può eliminare."
+      not_deleted: "Tenant non eliminato. %{reason}"
+      has_dependents: "Esistono ancora dati collegati"
+      delete: "Elimina tenant"
+      delete_confirm: "Eliminare il tenant %{name}? L'operazione non si può annullare."
+      columns:
+        email: "Email"
+        mobile: "Cellulare"
+        dedicated: "Dedicato"
+        railsdav: "Utente railsdav"
+        default: "Predefinito"
+        admin: "Admin"
+        active: "Attivo"
+      details:
+        email: "Email"
+        slug: "Slug"
+        mobile: "Cellulare (da cui arriva la deviazione)"
+        forward_back: "Numero di trasferimento"
+        dedicated: "Numero dedicato (percorso B1)"
+        no_dedicated: "(nessuno, usa il numero Telnyx condiviso)"
+        railsdav: "Utente railsdav"
+        default: "Tenant predefinito"
+        admin: "Super-admin"
+        active: "Attivo"
+      recent_calls:
+        title: "Ultime 20 chiamate (di questo tenant)"
+        when: "Quando"
+        empty: "Ancora nessuna chiamata per questo tenant."
+      sections:
+        identity: "Identità"
+        routing: "Instradamento"
+        greeting: "Saluto"
+        tuning: "Regolazione del filtro"
+        abuse: "Protezione dagli abusi"
+        spam_response: "Risposta allo spam"
+        notification: "Notifiche"
+        permissions: "Permessi"
+      form:
+        new_password: "Nuova password (lascia vuoto per non cambiarla)"
+        initial_password: "Password iniziale"
+        mobile: "Cellulare (da cui arriva la deviazione, E.164)"
+        forward_back: "Numero di trasferimento (E.164)"
+        dedicated: "Numero Telnyx dedicato (percorso B1, facoltativo)"
+        dedicated_hint_html: >-
+          Lascia vuoto per il percorso B2 predefinito (numero condiviso + instradamento con History-Info).
+          <strong>Se questo tenant ha un proprio numero Telnyx, inseriscilo QUI</strong> e non
+          solo in Cellulare. Il tenant si riconosce prima di tutto confrontando <code>dedicated_number</code>
+          con il <em>to</em> di Telnyx: un numero presente solo in Cellulare non instrada le chiamate in arrivo.
+        railsdav: "Utente railsdav (collega i tuoi contatti)"
+        spam_sensitivity: "Soglia spam (più alta = meno chiamate segnate come spam)"
+        max_recording: "Durata massima della segreteria (secondi)"
+        max_calls: "Massimo di chiamate per numero (ogni 15 min)"
+        response_mode: "Risposta ai numeri spam già noti"
+        response_mode_hint: "Vale per lo spam segnalato da railsdav e per i contatti bloccati. I limiti di frequenza e le regole di blocco chiudono sempre in silenzio."
+        troll_max: "Durata massima della perdita di tempo (secondi)"
+        admin: "Super-admin (può gestire gli altri tenant)"
+        active: "Attivo"
+      response_modes:
+        silent: "Rifiuto silenzioso (nessun audio, $0)"
+        polite_disclose: "Avviso cortese (breve messaggio e chiusura)"
+        time_waster: "Perdita di tempo (messaggi in sequenza, ~90s)"
+      greeting_variants:
+        formal_lei: "Formale (Lei)"
+        informal_tu: "Informale (tu)"
+        business_meeting: "In riunione"
+        brief_lei: "Breve, formale"
+        brief_tu: "Breve, informale"
+        apologetic: "Con scuse"
+        direct: "Diretta, senza scuse"
+        warm: "Calorosa, amichevole"
+        delegate_voicemail: "Rimanda alla segreteria"
+        bilingual_short: "Italiano + inglese"
+      greeting_voices:
+        if_sara: "Italiana femminile (calda)"
+        im_nicola: "Italiana maschile (calma)"
+        af_heart: "Inglese femminile (calda)"
+        am_michael: "Inglese maschile (calma)"
+        cb_it: "Italiana (predefinita di Chatterbox)"
+        cb_en: "Inglese (predefinita di Chatterbox)"
+        alice: "alice (voce Telnyx)"
+        man: "man (voce Telnyx)"
+        woman: "woman (voce Telnyx)"
+      greeting_tones:
+        natural: "Ritmo naturale"
+        slow: "Lento e chiaro"
+      greeting_languages:
+        it-IT: "Italiano"
+        en-US: "Inglese"
+        other: "%{code} (chi chiama sente l'italiano)"

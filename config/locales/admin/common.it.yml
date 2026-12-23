@@ -1,0 +1,46 @@
+it:
+  admin:
+    actions:
+      save: "Salva"
+      cancel: "Annulla"
+      edit: "Modifica"
+      delete: "Elimina"
+      back: "Indietro"
+      search: "Cerca"
+      filter: "Filtra"
+      view: "Apri"
+    pagination:
+      label: "Pagine"
+      prev: "Precedente"
+      next: "Successiva"
+      position: "Pagina %{page} di %{total}"
+    columns:
+      time: "Ora"
+      from: "Da"
+      status: "Stato"
+      number: "Numero"
+      name: "Nome"
+      phone: "Telefono"
+      duration: "Durata"
+      actions: "Azioni"
+    throttled:
+      title: "Troppe richieste"
+      retry_in:
+        one: "Riprova tra un minuto."
+        other: "Riprova tra %{count} minuti."
+      back: "Torna alla console"
+    viewing_tenant: "Stai vedendo i dati di %{name}."
+    back_to_own: "Torna ai tuoi"
+    yes_label: "Sì"
+    no_label: "No"
+    call_status:
+      initiated: "In arrivo"
+      screening: "In verifica"
+      recording: "In registrazione"
+      completed: "Completata"
+      spam: "Spam"
+      legit: "Legittima"
+      uncertain: "Incerta"
+      unknown: "Sconosciuta"
+      voicemail: "Segreteria"
+      failed: "Fallita"

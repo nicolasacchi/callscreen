@@ -1,0 +1,57 @@
+<% content_for :title, t("admin.nav.profile") %>
+<h1><%= t("admin.nav.profile") %></h1>
+
+<% seconds = ->(value) { value.to_s.match?(/\A\d+\z/) ? t("admin.profiles.seconds", count: value.to_i) : value } %>
+<div class="card">
+  <h3><%= t("admin.profiles.sections.identity") %></h3>
+  <dl class="detail-grid">
+    <dt><%= t("admin.profiles.details.display_name") %></dt><dd><%= current_tenant.display_name %></dd>
+    <dt><%= t("admin.profiles.details.email") %></dt><dd><%= current_tenant.email %></dd>
+    <dt><%= t("admin.profiles.details.slug") %></dt><dd><%= current_tenant.slug %></dd>
+    <dt><%= t("admin.profiles.details.mobile") %></dt><dd><%= phone_link(current_tenant.mobile_number, fallback: t("admin.profiles.not_set")) %></dd>
+    <dt><%= t("admin.profiles.details.forward_back") %></dt><dd><%= phone_link(current_tenant.forward_back_number, fallback: t("admin.profiles.not_set")) %></dd>
+    <dt><%= t("admin.profiles.details.dedicated") %></dt><dd><%= current_tenant.dedicated_number || t("admin.profiles.details.no_dedicated") %></dd>
+    <dt><%= t("admin.profiles.details.railsdav") %></dt><dd><%= current_tenant.railsdav_username || t("admin.profiles.not_linked") %></dd>
+  </dl>
+</div>
+
+<div class="card">
+  <h3><%= t("admin.profiles.sections.screener") %></h3>
+  <dl class="detail-grid">
+    <dt><%= t("admin.profiles.details.greeting_variant") %></dt><dd><%= current_tenant.greeting_variant %></dd>
+    <dt><%= t("admin.profiles.details.voice_tone") %></dt><dd><%= current_tenant.greeting_voice %> / <%= current_tenant.greeting_tone %></dd>
+    <dt><%= t("admin.profiles.details.language") %></dt><dd><%= current_tenant.greeting_language %></dd>
+    <dt><%= t("admin.profiles.details.spam_sensitivity") %></dt><dd><%= current_tenant.spam_sensitivity %></dd>
+    <dt><%= t("admin.profiles.details.speech_timeout") %></dt><dd><%= seconds.(current_tenant.screening_speech_timeout) %></dd>
+    <dt><%= t("admin.profiles.details.max_recording") %></dt><dd><%= seconds.(current_tenant.max_recording_seconds) %></dd>
+  </dl>
+</div>
+
+<div class="card">
+  <h3><%= t("admin.profiles.sections.schedule") %></h3>
+  <dl class="detail-grid">
+    <dt><%= t("admin.profiles.details.time_zone") %></dt><dd><%= current_tenant.time_zone %></dd>
+    <dt><%= t("admin.profiles.details.slots") %></dt><dd><%= t("admin.profiles.details.slots_value",
+                                                       morning: current_tenant.tod_morning_hour, afternoon: current_tenant.tod_afternoon_hour,
+                                                       evening: current_tenant.tod_evening_hour, night: current_tenant.tod_night_hour) %></dd>
+  </dl>
+</div>
+
+<div class="card">
+  <h3><%= t("admin.profiles.sections.abuse_limits") %></h3>
+  <dl class="detail-grid">
+    <dt><%= t("admin.profiles.details.max_calls") %></dt><dd><%= current_tenant.max_calls_per_caller_per_day %></dd>
+    <dt><%= t("admin.profiles.details.blacklist_threshold") %></dt><dd><%= current_tenant.auto_blacklist_threshold %></dd>
+    <dt><%= t("admin.profiles.details.blacklist_window") %></dt><dd><%= current_tenant.auto_blacklist_window_days && t("admin.profiles.days", count: current_tenant.auto_blacklist_window_days) %></dd>
+  </dl>
+</div>
+
+<div class="card">
+  <h3><%= t("admin.profiles.sections.notification") %></h3>
+  <dl class="detail-grid">
+    <dt><%= t("admin.profiles.details.ntfy_url") %></dt><dd><%= current_tenant.ntfy_url || t("admin.profiles.none") %></dd>
+    <dt><%= t("admin.profiles.details.ntfy_priority") %></dt><dd><%= current_tenant.ntfy_priority %></dd>
+  </dl>
+</div>
+
+<%= link_to t("admin.profiles.edit"), edit_admin_profile_path, class: "btn btn-primary" %>

@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="<%= I18n.locale %>">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title><%= safe_join([ content_for(:title), "Call Screener" ].compact_blank, " · ") %></title>
+  <%= csrf_meta_tags %>
+  <%= csp_meta_tag %>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon.png">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <meta name="theme-color" content="#0f1117">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <%= stylesheet_link_tag "application" %>
+  <%= javascript_importmap_tags %>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --border: #2a2d3a;
+      --text: #e1e4ed;
+      --text-muted: #8b8fa3;
+      --primary: #6366f1;
+      --primary-hover: #818cf8;
+      --success: #22c55e;
+      --danger: #ef4444;
+      --warning: #f59e0b;
+      --spam: #ef4444;
+      --legit: #22c55e;
+      --uncertain: #f59e0b;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); font-size: 14px; }
+    a { color: var(--primary-hover); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    a.btn:hover, .sidebar a:hover { text-decoration: none; }
+
+    .layout { display: flex; min-height: 100vh; }
+    .sidebar { width: 220px; background: var(--surface); border-right: 1px solid var(--border); padding: 1rem 0; flex-shrink: 0; }
+    .sidebar h2 { padding: 0 1rem 1rem; font-size: 1rem; color: var(--text); border-bottom: 1px solid var(--border); margin-bottom: 0.5rem; }
+    .sidebar nav a { display: block; padding: 0.5rem 1rem; color: var(--text-muted); font-size: 0.875rem; }
+    .sidebar nav a:hover, .sidebar nav a.active { color: var(--text); background: var(--border); }
+    .sidebar .logout { margin-top: auto; padding: 1rem; border-top: 1px solid var(--border); }
+    .sidebar .logout button { background: none; border: 0; color: var(--text-muted); font: inherit; font-size: 0.875rem; cursor: pointer; }
+    .sidebar .logout button:hover { color: var(--text); }
+
+    .main { flex: 1; padding: 1.5rem 2rem; overflow-x: auto; }
+    .main h1 { font-size: 1.5rem; margin-bottom: 1rem; }
+
+    .flash { padding: 0.75rem 1rem; border-radius: 6px; margin-bottom: 1rem; font-size: 0.875rem; }
+    .flash.notice { background: #1a2e1a; color: var(--success); border: 1px solid #2d4a2d; }
+    .flash.alert { background: #2e1a1a; color: var(--danger); border: 1px solid #4a2d2d; }
+
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+    .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
+    .stat-card .label { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .stat-card .value { font-size: 1.5rem; font-weight: 600; margin-top: 0.25rem; }
+
+    table { width: 100%; border-collapse: collapse; background: var(--surface); border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
+    th { text-align: left; padding: 0.75rem 1rem; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); background: var(--bg); border-bottom: 1px solid var(--border); }
+    td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); font-size: 0.875rem; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: rgba(99, 102, 241, 0.05); }
+
+    .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 4px; font-size: 0.75rem; font-weight: 500; }
+    .badge-spam { background: rgba(239, 68, 68, 0.15); color: var(--spam); }
+    .badge-legit { background: rgba(34, 197, 94, 0.15); color: var(--legit); }
+    .badge-uncertain { background: rgba(245, 158, 11, 0.15); color: var(--uncertain); }
+    .badge-screening { background: rgba(99, 102, 241, 0.15); color: var(--primary); }
+    .badge-completed { background: rgba(34, 197, 94, 0.15); color: var(--legit); }
+    .badge-failed { background: rgba(239, 68, 68, 0.15); color: var(--spam); }
+    .badge-initiated, .badge-recording { background: rgba(139, 143, 163, 0.15); color: var(--text-muted); }
+    .badge-unknown { background: rgba(139, 143, 163, 0.15); color: var(--text-muted); }
+    .badge-voicemail { background: rgba(99, 102, 241, 0.15); color: var(--primary); }
+
+    .tenant-note { padding: 0.5rem 1rem; margin-bottom: 1rem; border: 1px solid var(--warning); border-radius: 6px; font-size: 0.875rem; }
+    .skip-link { position: absolute; left: -9999px; top: 0; background: var(--primary); color: #fff; padding: 0.5rem 1rem; z-index: 100; border-radius: 0 0 6px 0; }
+    .skip-link:focus { left: 0; }
+    .empty-state { padding: 2rem 1rem; text-align: center; color: var(--text-muted); background: var(--surface); border: 1px dashed var(--border); border-radius: 8px; }
+    .nav a[aria-current="page"], .sidebar nav a[aria-current="page"] { color: var(--text); background: var(--border); }
+
+    .btn { display: inline-block; padding: 0.5rem 1rem; border-radius: 6px; font-size: 0.875rem; font-weight: 500; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
+    .btn:hover { background: var(--border); color: var(--text); }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: white; }
+    .btn-primary:hover { background: var(--primary-hover); color: white; }
+    .btn-danger { background: transparent; border-color: var(--danger); color: var(--danger); }
+    .btn-danger:hover { background: var(--danger); color: white; }
+    .btn-sm { padding: 0.25rem 0.5rem; font-size: 0.75rem; }
+
+    .form-group { margin-bottom: 1rem; }
+    .form-group label { display: block; font-size: 0.875rem; color: var(--text-muted); margin-bottom: 0.25rem; }
+    .form-group input, .form-group select, .form-group textarea {
+      width: 100%; padding: 0.5rem 0.75rem; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 0.875rem;
+    }
+    .form-group textarea { min-height: 80px; resize: vertical; }
+    .form-group input:focus, .form-group select:focus, .form-group textarea:focus { border-color: var(--primary); }
+    .form-group input:focus-visible, .form-group select:focus-visible, .form-group textarea:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+    .form-check { display: flex; align-items: center; gap: 0.5rem; }
+    .form-check input[type="checkbox"] { width: auto; }
+
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem; margin-bottom: 1rem; }
+    .card h3 { font-size: 1rem; margin-bottom: 0.75rem; }
+
+    .toolbar { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; }
+    .toolbar input[type="text"], .toolbar select { padding: 0.5rem 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: 0.875rem; }
+
+    .pagination { display: flex; gap: 0.5rem; margin-top: 1rem; align-items: center; font-size: 0.875rem; color: var(--text-muted); }
+
+    .detail-grid { display: grid; grid-template-columns: 140px 1fr; gap: 0.5rem 1rem; font-size: 0.875rem; }
+    .detail-grid dt { color: var(--text-muted); }
+    .detail-grid dd { color: var(--text); }
+
+    .chart-container { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem; }
+
+    .truncate { max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+    .detail-grid dd { min-width: 0; overflow-wrap: anywhere; }
+    pre { overflow-x: auto; }
+    .form-check { flex-wrap: wrap; }
+    .form-check small { flex-basis: 100%; }
+    /* The label wraps beside its checkbox instead of dropping below it. */
+    .form-check > label { flex: 1 1 0; min-width: 0; margin-bottom: 0; }
+
+    @media (max-width: 768px) {
+      .layout { flex-direction: column; min-height: 100vh; }
+      .sidebar {
+        width: 100%; padding: 0.5rem;
+        border-right: none; border-bottom: 1px solid var(--border);
+        /* Not sticky: eleven links pinned a third of a phone screen. One
+           scrolling row, clear of the status bar in the installed app. */
+        position: static;
+        padding-top: calc(0.5rem + env(safe-area-inset-top));
+      }
+      .sidebar h2 { display: none; }
+      .sidebar nav { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 0.25rem; }
+      .sidebar nav a {
+        flex: 0 0 auto; text-align: center;
+        padding: 0.75rem; font-size: 0.8rem;
+        border-radius: 4px;
+      }
+      .sidebar .session-note { display: none; }
+      .btn, .btn-sm { min-height: 44px; padding: 0.6rem 0.9rem; font-size: 0.875rem; }
+      .toolbar form { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+      .form-group input, .form-group select, .form-group textarea, .toolbar input[type="text"], .toolbar select { font-size: 16px; }
+      .sidebar .logout { margin-top: 0.5rem; padding: 0.5rem; border-top: 1px solid var(--border); text-align: right; }
+      .main { padding: 0.75rem; }
+      .main h1 { font-size: 1.25rem; }
+      .stats { grid-template-columns: repeat(2, 1fr); gap: 0.5rem; }
+      table { display: block; overflow-x: auto; white-space: nowrap; max-width: 100vw; }
+      .form-group input, .form-group select, .form-group textarea {
+        width: 100%; box-sizing: border-box;
+      }
+      .toolbar { flex-wrap: wrap; gap: 0.5rem; }
+      audio { width: 100%; }
+      .truncate { max-width: 40vw; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main"><%= t("admin.skip_to_content") %></a>
+  <div class="layout">
+    <div class="sidebar">
+      <h2>Call Screener</h2>
+      <nav aria-label="Primary">
+        <%= admin_nav_link t("admin.nav.dashboard"), admin_root_path, "admin/dashboard" %>
+        <%= admin_nav_link t("admin.nav.calls"), admin_calls_path, "admin/calls" %>
+        <%= admin_nav_link t("admin.nav.recordings"), admin_recordings_path, "admin/recordings" %>
+        <%= admin_nav_link t("admin.nav.contacts"), admin_contacts_path, "admin/contacts" %>
+        <%= admin_nav_link t("admin.nav.phrases"), admin_phrases_path, "admin/phrases" %>
+        <%= admin_nav_link t("admin.nav.tags"), admin_tags_path, "admin/tags" %>
+        <%= admin_nav_link t("admin.nav.rules"), admin_rules_path, "admin/rules" %>
+        <%= admin_nav_link t("admin.nav.profile"), admin_profile_path(tenant_id: nil), "admin/profiles" %>
+        <%= admin_nav_link t("admin.nav.costs"), admin_costs_path, "admin/costs" %>
+        <% if super_admin? %>
+          <%= admin_nav_link t("admin.nav.tenants"), admin_tenants_path, "admin/tenants" %>
+          <%= admin_nav_link t("admin.nav.settings"), admin_settings_path, "admin/settings" %>
+        <% end %>
+      </nav>
+      <% if current_tenant %>
+        <div class="session-note" style="padding: 0.5rem 1rem; color: var(--text-muted); font-size: 0.75rem;">
+          <%= t("admin.nav.logged_in_as") %> <strong style="color: var(--text);"><%= current_tenant.display_name %></strong>
+          <% if current_tenant.super_admin? %><br><span style="color: var(--primary);"><%= t("admin.nav.super_admin") %></span><% end %>
+        </div>
+      <% end %>
+      <div class="logout">
+        <%= button_to t("admin.nav.logout"), destroy_tenant_session_path, method: :delete %>
+      </div>
+    </div>
+    <main class="main" id="main">
+      <%# Render every flash key, not just notice/alert, so Devise lockout and
+          flash[:error]/:warning/:success messages aren't silently dropped (UI-3).
+          Unknown types map to the alert style. role=alert + aria-live so screen
+          readers announce them (A11Y-1). %>
+      <% flash.each do |type, message| %>
+        <% next if message.blank? %>
+        <div class="flash <%= type.to_s == "notice" ? "notice" : "alert" %>" role="alert" aria-live="assertive"><%= message %></div>
+      <% end %>
+      <% if params[:tenant_id].present? && viewing_tenant != current_tenant %>
+        <p class="tenant-note">
+          <%= t("admin.viewing_tenant", name: viewing_tenant.display_name) %>
+          <%= link_to t("admin.back_to_own"), admin_root_path(tenant_id: nil) %>
+        </p>
+      <% end %>
+      <%= yield %>
+    </main>
+  </div>
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(function () {});
+    }
+  </script>
+</body>
+</html>

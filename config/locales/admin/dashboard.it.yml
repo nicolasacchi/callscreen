@@ -1,0 +1,17 @@
+it:
+  admin:
+    dashboard:
+      step_forward_html: "Inoltra il tuo numero al numero Telnyx %{number} (il numero su cui essere richiamato è in %{profile})."
+      step_greeting_html: "Scegli saluto e voce in %{profile}."
+      step_ntfy_html: "Imposta il tuo <strong>URL ntfy</strong> in %{profile} per ricevere sul telefono le notifiche delle chiamate filtrate."
+      step_custom_html: "Se vuoi, aggiungi %{phrases} e %{rules} personalizzate."
+      today_total: "Totale oggi"
+      today_spam: "Spam oggi"
+      today_legit: "Legittime oggi"
+      recorded: "Registrate oggi"
+      all_calls: "Tutte le chiamate"
+      whitelisted: "Fidati"
+      blacklisted: "Bloccati"
+      chart_title: "Chiamate (30 giorni)"
+      chart_total: "Totale"
+      ai_reason: "Motivo AI"

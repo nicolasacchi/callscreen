@@ -1,0 +1,46 @@
+en:
+  admin:
+    actions:
+      save: "Save"
+      cancel: "Cancel"
+      edit: "Edit"
+      delete: "Delete"
+      back: "Back"
+      search: "Search"
+      filter: "Filter"
+      view: "Open"
+    pagination:
+      label: "Pages"
+      prev: "Previous"
+      next: "Next"
+      position: "Page %{page} of %{total}"
+    columns:
+      time: "Time"
+      from: "From"
+      status: "Status"
+      number: "Number"
+      name: "Name"
+      phone: "Phone"
+      duration: "Duration"
+      actions: "Actions"
+    throttled:
+      title: "Too many requests"
+      retry_in:
+        one: "Try again in a minute."
+        other: "Try again in %{count} minutes."
+      back: "Back to the console"
+    viewing_tenant: "You are viewing %{name}'s data."
+    back_to_own: "Back to yours"
+    yes_label: "Yes"
+    no_label: "No"
+    call_status:
+      initiated: "initiated"
+      screening: "screening"
+      recording: "recording"
+      completed: "completed"
+      spam: "spam"
+      legit: "legit"
+      uncertain: "uncertain"
+      unknown: "unknown"
+      voicemail: "voicemail"
+      failed: "failed"

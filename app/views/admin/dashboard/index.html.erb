@@ -1,0 +1,110 @@
+<% content_for :title, t("admin.nav.dashboard") %>
+<h1><%= t("admin.nav.dashboard") %></h1>
+
+<% if @stats[:total_all].zero? %>
+  <% profile_link = if viewing_tenant == current_tenant
+       link_to(t("admin.nav.profile"), edit_admin_profile_path)
+     else
+       link_to(t("admin.tenants.edit", name: viewing_tenant.display_name), edit_admin_tenant_path(viewing_tenant))
+     end %>
+  <% forward_to = viewing_tenant.dedicated_number.presence || Setting.get("telnyx_phone_number") %>
+  <div class="card">
+    <h3><%= t("admin.dashboard.getting_started") %></h3>
+    <p style="color: var(--text-muted); font-size: 0.875rem; margin-bottom: 0.5rem;"><%= t("admin.dashboard.no_calls_intro") %></p>
+    <ul style="font-size: 0.875rem; line-height: 1.9; padding-left: 1.25rem;">
+      <li><%= t("admin.dashboard.step_forward_html", number: tag.strong(forward_to), profile: profile_link) %></li>
+      <li><%= t("admin.dashboard.step_greeting_html", profile: profile_link) %></li>
+      <li><%= t("admin.dashboard.step_ntfy_html", profile: profile_link) %></li>
+      <li><%= t("admin.dashboard.step_custom_html",
+                phrases: link_to(t("admin.nav.phrases"), admin_phrases_path),
+                rules: link_to(t("admin.nav.rules"), admin_rules_path)) %></li>
+    </ul>
+  </div>
+<% end %>
+
+<div class="stats">
+  <% [
+    [ t("admin.dashboard.today_total"), @stats[:total_today], admin_calls_path ],
+    [ t("admin.dashboard.today_spam"), @stats[:spam_today], admin_calls_path(status: "spam"), "var(--spam)" ],
+    [ t("admin.dashboard.today_legit"), @stats[:legit_today], admin_calls_path(status: "legit"), "var(--legit)" ],
+    [ t("admin.dashboard.recorded"), @stats[:recorded_today], admin_recordings_path ],
+    [ t("admin.dashboard.all_calls"), @stats[:total_all], admin_calls_path ],
+    [ t("admin.nav.contacts"), @stats[:contacts], admin_contacts_path ],
+    [ t("admin.dashboard.whitelisted"), @stats[:whitelisted], admin_contacts_path(list: "trusted"), "var(--legit)" ],
+    [ t("admin.dashboard.blacklisted"), @stats[:blacklisted], admin_contacts_path(list: "blocked"), "var(--spam)" ]
+  ].each do |label, value, path, color| %>
+    <%= link_to path, class: "stat-card", style: "color: inherit;" do %>
+      <div class="label"><%= label %></div>
+      <div class="value"<% if color %> style="color: <%= color %>"<% end %>><%= value %></div>
+    <% end %>
+  <% end %>
+</div>
+
+<div class="chart-container">
+  <h3 style="margin-bottom: 0.5rem; font-size: 0.875rem; color: var(--text-muted);"><%= t("admin.dashboard.chart_title") %></h3>
+  <%= line_chart [
+    { name: t("admin.dashboard.chart_total"), data: @daily_calls },
+    { name: t("admin.call_status.spam").upcase_first, data: @daily_spam }
+  ], colors: ["#6366f1", "#ef4444"], library: admin_chart_options %>
+</div>
+
+<div class="card">
+  <h3><%= t("admin.dashboard.insights_title", days: @insights[:window_days]) %></h3>
+  <div class="stats">
+    <div class="stat-card">
+      <div class="label"><%= t("admin.dashboard.spam_rate") %></div>
+      <div class="value" style="color: var(--spam)"><%= @insights[:spam_rate] %>%</div>
+    </div>
+    <div class="stat-card">
+      <div class="label"><%= t("admin.dashboard.spam_calls") %></div>
+      <div class="value"><%= @insights[:spam] %> / <%= @insights[:total] %></div>
+    </div>
+    <div class="stat-card">
+      <div class="label"><%= t("admin.dashboard.blocked_before_answer") %></div>
+      <div class="value"><%= @insights[:blocked_before_answer] %></div>
+    </div>
+    <div class="stat-card">
+      <div class="label"><%= t("admin.dashboard.llm_accuracy") %></div>
+      <div class="value"><%= @insights[:llm_accuracy] ? "#{@insights[:llm_accuracy]}%" : "—" %></div>
+    </div>
+  </div>
+  <% if @insights[:top_spam_callers].any? %>
+    <h4 style="margin: 1rem 0 0.5rem; font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em;"><%= t("admin.dashboard.top_spam_callers") %></h4>
+    <table>
+      <thead><tr><th><%= t("admin.columns.number") %></th><th><%= t("admin.dashboard.spam_calls") %></th></tr></thead>
+      <tbody>
+        <% @insights[:top_spam_callers].each do |number, count| %>
+          <tr><td><%= number.present? ? link_to(number, admin_calls_path(q: number)) : "—" %></td><td><%= count %></td></tr>
+        <% end %>
+      </tbody>
+    </table>
+  <% end %>
+</div>
+
+<h3 style="margin-bottom: 0.75rem;"><%= t("admin.dashboard.recent_calls") %></h3>
+<% if @recent_calls.empty? %>
+  <div class="empty-state"><%= t("admin.calls.empty") %></div>
+<% else %>
+  <table>
+    <thead>
+      <tr>
+        <th><%= t("admin.columns.time") %></th>
+        <th><%= t("admin.columns.from") %></th>
+        <th><%= t("admin.columns.status") %></th>
+        <th><%= t("admin.calls.screening") %></th>
+        <th><%= t("admin.dashboard.ai_reason") %></th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @recent_calls.each do |call| %>
+        <tr>
+          <td><%= link_to admin_time(call.created_at), admin_call_path(call) %></td>
+          <td><%= call.contact_name %></td>
+          <td><%= call_status_badge(call.status) %></td>
+          <td class="truncate"><%= call.screening_transcript %></td>
+          <td class="truncate"><%= call.ai_reason %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>

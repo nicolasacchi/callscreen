@@ -1,0 +1,76 @@
+en:
+  admin:
+    settings:
+      saved: "Settings updated."
+      save: "Save Settings"
+      invalid_value: "Invalid value for %{label}: enter %{expected}."
+      not_saved: "Nothing was saved."
+      fields:
+        greeting_text: "Greeting text"
+        spam_sensitivity: "Spam sensitivity"
+        auto_delete_days: "Auto delete days"
+        auto_delete_transcripts_days: "Auto delete transcripts days"
+        telnyx_phone_number: "Telnyx phone number"
+      expected:
+        greeting_text: "a text of 1 to 500 characters"
+        spam_sensitivity: "a number from 0 to 1"
+        auto_delete_days: "a whole number from 1 to 3650"
+        auto_delete_transcripts_days: "a whole number from 1 to 3650"
+        telnyx_phone_number: "a phone number of 6 to 15 digits, e.g. +390212345678"
+      phone:
+        title: "Phone integration"
+        telnyx_number: "Telnyx number"
+        telnyx_number_hint: "(callers reach this; your published phone)"
+        forward_to: "Forward to (your mobile)"
+        forward_to_hint_html: "(set via <code>CALLSCREEN_FORWARD_NUMBER</code> in traefik .env)"
+        not_set: "(not set)"
+      forwarding:
+        title: "Carrier-side forwarding — Italian MMI codes"
+        intro_html: >-
+          Dial these strings from <strong>your mobile</strong> (not from another phone) to configure when calls
+          get sent to the screener. Codes are standard GSM/3GPP and work on TIM, Vodafone, WindTre, Iliad,
+          PosteMobile, ho. and Kena Mobile. The mobile beeps and shows a confirmation message after each.
+        conditional_title: "Recommended: conditional forwarding (smart)"
+        conditional_intro_html: >-
+          Caller's number stays in the call log on your mobile. Your phone rings first; the screener kicks
+          in only when you can't answer. <strong>This is the default setup for most users.</strong>
+        seconds_note_html: >-
+          The seconds value (<code>5/10/15/20/25/30</code>) <strong>must be a multiple of 5</strong>. Anything else
+          is silently rounded down by the carrier. Keep it &gt; the screener Dial-back timeout (15s) by at least
+          5 seconds, otherwise legitimate dial-backs to whitelisted callers get re-forwarded back to the
+          Telnyx number — a loop.
+        unconditional_title: "Unconditional forwarding (everything to screener)"
+        unconditional_intro_html: >-
+          Every call goes to the screener immediately — your mobile never rings. Useful when you're abroad
+          without roaming, in a meeting all day, or want to silence everything for a while.
+          <strong style='color: var(--warning);'>⚠ This breaks dial-back to whitelisted callers</strong> (the
+          Telnyx → mobile call gets forwarded straight back to Telnyx — infinite loop). Use only when you
+          don't need any incoming calls to actually reach you.
+        disable_title: "Disable forwarding"
+        check_title: "Check current forwarding state"
+        summary_html: >-
+          <strong>Recommended setup for the typical user:</strong>
+          <code>%{enable}</code> — single command activates the screener for no-answer
+          (after 20s), busy, and unreachable in one go. Verify with <code>%{check}</code>. Disable later
+          with <code>%{disable}</code>.
+        codes:
+          no_answer_first: "forward after %{seconds}s of ringing (no answer)"
+          no_answer: "forward after %{seconds}s of ringing"
+          no_answer_typical: "forward after %{seconds}s of ringing  ← typical"
+          no_answer_max: "forward after %{seconds}s of ringing  ← max"
+          busy: "forward when line is busy"
+          unreachable: "forward when phone is off / no signal"
+          all_conditional: "ALL three at once: no-answer (20s) + busy + unreachable"
+          all_conditional_note: "(recommended one-shot setup for complete screening)"
+          everything: "forward EVERY call immediately, mobile never rings"
+          disable_no_answer: "disable no-answer forward"
+          disable_busy: "disable busy forward"
+          disable_unreachable: "disable unreachable forward"
+          disable_conditional: "disable conditional bundle (61 + 67 + 62 at once)"
+          disable_unconditional: "disable unconditional forward"
+          disable_everything: "disable EVERYTHING (panic button — kills all forwards at once)"
+          check_no_answer: "show no-answer forward target + ring duration"
+          check_busy: "show busy forward target"
+          check_unreachable: "show unreachable forward target"
+          check_unconditional: "show unconditional forward target"
+          check_everything: "show ALL forwarding state"

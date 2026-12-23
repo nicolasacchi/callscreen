@@ -1,0 +1,90 @@
+en:
+  admin:
+    profiles:
+      edit: "Edit profile"
+      save: "Save profile"
+      updated: "Profile updated."
+      not_set: "(not set)"
+      none: "(none)"
+      not_linked: "(not linked)"
+      seconds: "%{count}s"
+      days:
+        one: "1 day"
+        other: "%{count} days"
+      sections:
+        identity: "Identity"
+        screener: "Screener"
+        greeting: "Greeting"
+        language: "Language"
+        schedule: "Schedule"
+        tuning: "Screener tuning"
+        abuse: "Anti-abuse"
+        abuse_limits: "Anti-abuse limits"
+        notification: "Notification"
+        notifications: "Notifications"
+      details:
+        display_name: "Display name"
+        email: "Email"
+        slug: "Slug"
+        mobile: "Mobile"
+        forward_back: "Forward-back"
+        dedicated: "Dedicated number"
+        no_dedicated: "(none — shared Telnyx number)"
+        railsdav: "railsdav username"
+        greeting_variant: "Greeting variant"
+        voice_tone: "Voice / tone"
+        language: "Language"
+        spam_sensitivity: "Spam sensitivity"
+        speech_timeout: "Speech timeout"
+        max_recording: "Max voicemail length"
+        time_zone: "Time zone"
+        slots: "Time-of-day slots"
+        slots_value: "morning %{morning}:00 · afternoon %{afternoon}:00 · evening %{evening}:00 · night %{night}:00"
+        max_calls: "Max calls / caller / 15 min"
+        blacklist_threshold: "Auto-blacklist threshold"
+        blacklist_window: "Auto-blacklist window"
+        ntfy_url: "ntfy URL"
+        ntfy_priority: "Priority"
+      form:
+        mobile: "Mobile (E.164, e.g. +393990000001)"
+        mobile_hint: "This must match the mobile number you carrier-forward from. Used to identify you on inbound calls via SIP History-Info."
+        mobile_admin_only: "Only an administrator can change it."
+        forward_back: "Forward-back (E.164)"
+        forward_back_hint: "The number that calls from trusted contacts are passed to. If blank, your mobile is used."
+        admin_locale: "Console language / Lingua del pannello"
+        admin_locale_hint: "Language of this admin console (not the caller-facing greeting)."
+        greeting_voice: "Greeting voice (Italian)"
+        greeting_voice_hint_html: >-
+          The voice the screener uses for Italian callers. With language auto-detect on (below),
+          English callers automatically get the matching English voice
+          (<code>if_sara</code> → <code>af_heart</code>, <code>im_nicola</code> → <code>am_michael</code>).
+        auto_detect: "Auto-detect caller language from phone number"
+        auto_detect_hint_html: >-
+          When ON: callers from <strong>+39</strong> (Italy) hear the Italian greeting and Whisper transcribes in
+          Italian; callers from a foreign number hear English; callers who withhold their number hear the default
+          language picked below. When OFF: every caller hears the default language, wherever they're calling from.
+        greeting_language: "Default language"
+        greeting_text: "Fallback greeting text"
+        time_zone: "Time zone"
+        time_zone_hint: "Used for the time-of-day greeting slots below (and timestamps in this console)."
+        morning: "Morning starts at (hour, 0–23)"
+        afternoon: "Afternoon starts at (hour, 0–23)"
+        evening: "Evening starts at (hour, 0–23)"
+        night: "Night starts at (hour, 0–23)"
+        slots_hint: >-
+          Phrases tagged with a time-of-day only play during their slot. Hours must be
+          distinct and in order: morning < afternoon < evening < night. Night
+          wraps past midnight (e.g. 22 → 02:00 is still night).
+        spam_sensitivity: "Spam confidence threshold (0.0–1.0; higher = fewer calls marked spam)"
+        speech_timeout: "Speech timeout (seconds, or 'auto')"
+        max_recording: "Max voicemail length (seconds)"
+        max_calls: "Max calls per caller (per 15 min)"
+        blacklist_threshold: "Auto-blacklist after N spam classifications"
+        blacklist_window: "…within (days)"
+        report_spam: "Share confirmed spam numbers with the cross-tenant reputation database"
+        report_spam_hint: >-
+          When ON, marking or blocking a number as spam sends the number and your railsdav username to the shared
+          spam database, and nothing that was said in the call. It helps other tenants. Off by default.
+          The "Report globally" button in notifications is separate: it works even with this option off, and also
+          sends a sentence summarising the call, which other tenants can see.
+        ntfy_url: "ntfy URL (optional)"

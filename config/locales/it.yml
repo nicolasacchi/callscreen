@@ -1,0 +1,358 @@
+it:
+  # Admin console — Italian (the product's primary locale). English mirror in
+  # en.yml; missing keys fall back to :en (see config/application.rb).
+  admin:
+    nav:
+      dashboard: "Cruscotto"
+      calls: "Chiamate"
+      recordings: "Registrazioni"
+      contacts: "Contatti"
+      phrases: "Frasi"
+      tags: "Etichette"
+      rules: "Regole"
+      profile: "Profilo"
+      costs: "Costi"
+      tenants: "Tenant"
+      settings: "Impostazioni"
+      logout: "Esci"
+      logged_in_as: "Accesso come"
+      super_admin: "super-admin"
+    skip_to_content: "Vai al contenuto"
+    login:
+      title: "Accesso"
+      email: "Email"
+      password: "Password"
+      remember_me: "Resta collegato"
+      submit: "Accedi"
+    dashboard:
+      getting_started: "Per iniziare"
+      no_calls_intro: "Nessuna chiamata ancora. Per andare online:"
+      insights_title: "Analisi screening (%{days} giorni)"
+      spam_rate: "Tasso spam"
+      spam_calls: "Chiamate spam"
+      blocked_before_answer: "Bloccate prima della risposta"
+      llm_accuracy: "Accuratezza LLM (riviste)"
+      top_spam_callers: "Numeri spam principali"
+      recent_calls: "Chiamate recenti"
+    calls:
+      empty: "Nessuna chiamata ancora. Le chiamate filtrate appariranno qui quando il numero inizierà a inoltrare a Telnyx."
+      empty_filtered: "Nessuna chiamata corrisponde a questo filtro."
+    contacts:
+      empty_html: "Nessun contatto ancora. Vengono creati automaticamente alle chiamate, oppure aggiungine uno con «Nuovo contatto»."
+      empty_filtered: "Nessun contatto corrisponde a «%{q}»."
+
+  # Rails' own texts. Every key of the English files that ship with Rails and
+  # Devise needs a counterpart here.
+  errors:
+    format: "%{attribute} %{message}"
+    messages:
+      model_invalid: "Salvataggio non riuscito: %{errors}"
+      inclusion: "non è tra i valori ammessi"
+      exclusion: "ha un valore riservato"
+      invalid: "ha un valore non valido"
+      confirmation: "non coincide con %{attribute}"
+      accepted: "richiede la tua conferma"
+      empty: "non può essere vuoto"
+      blank: "non può essere vuoto"
+      present: "deve restare vuoto"
+      too_long:
+        one: "può avere al massimo 1 carattere"
+        other: "può avere al massimo %{count} caratteri"
+      password_too_long: "supera la lunghezza massima"
+      too_short:
+        one: "deve avere almeno 1 carattere"
+        other: "deve avere almeno %{count} caratteri"
+      wrong_length:
+        one: "deve avere esattamente 1 carattere"
+        other: "deve avere esattamente %{count} caratteri"
+      not_a_number: "deve essere un numero"
+      not_an_integer: "deve essere un numero intero"
+      greater_than: "deve essere maggiore di %{count}"
+      greater_than_or_equal_to: "deve essere maggiore o uguale a %{count}"
+      equal_to: "deve essere uguale a %{count}"
+      less_than: "deve essere minore di %{count}"
+      less_than_or_equal_to: "deve essere minore o uguale a %{count}"
+      other_than: "deve essere diverso da %{count}"
+      in: "deve essere compreso tra %{count}"
+      odd: "deve essere un numero dispari"
+      even: "deve essere un numero pari"
+      required: "deve esistere"
+      taken: "è già in uso"
+      already_confirmed: "risulta già confermato, prova ad accedere"
+      confirmation_period_expired: "andava confermato entro %{period}, richiedi una nuova conferma"
+      expired: "non è più valido, richiedine uno nuovo"
+      not_found: "non trovato"
+      not_locked: "non era bloccato"
+      phone_not_a_number: "non è un numero di telefono"
+      phone_invalid_country_code: "ha un prefisso internazionale non valido"
+      phone_too_short: "è troppo corto"
+      phone_too_long: "è troppo lungo"
+      phone_invalid_length: "ha una lunghezza non valida"
+      phone_not_possible: "non è un numero di telefono possibile"
+      phone_invalid: "non è un numero di telefono valido"
+      phone_type_not_allowed: "è di un tipo non ammesso"
+      phone_country_not_allowed: "è di un Paese non ammesso"
+      phone_extension_not_allowed: "non deve contenere un interno"
+
+  activerecord:
+    models:
+      tenant:
+        one: "Tenant"
+        other: "Tenant"
+      contact:
+        one: "Contatto"
+        other: "Contatti"
+      rule:
+        one: "Regola"
+        other: "Regole"
+      phrase:
+        one: "Frase"
+        other: "Frasi"
+      tag:
+        one: "Etichetta"
+        other: "Etichette"
+    attributes:
+      tenant:
+        name: "Nome"
+        slug: "Slug"
+        email: "Email"
+        password: "Password"
+        password_confirmation: "Conferma password"
+        mobile_number: "Cellulare"
+        forward_back_number: "Numero di trasferimento"
+        dedicated_number: "Numero dedicato"
+        railsdav_username: "Utente railsdav"
+        greeting_variant: "Frase di saluto"
+        greeting_voice: "Voce del saluto"
+        greeting_tone: "Tono del saluto"
+        greeting_language: "Lingua del saluto"
+        greeting_text: "Testo di saluto di riserva"
+        auto_detect_language: "Rilevamento automatico della lingua"
+        spam_sensitivity: "Soglia spam"
+        screening_speech_timeout: "Silenzio massimo"
+        max_recording_seconds: "Durata massima della segreteria"
+        max_calls_per_caller_per_day: "Limite di chiamate per numero"
+        auto_blacklist_threshold: "Soglia di blocco automatico"
+        auto_blacklist_window_days: "Periodo per il blocco automatico"
+        auto_report_spam_globally: "Condivisione dei numeri spam"
+        spam_response_mode: "Risposta allo spam"
+        spam_troll_max_seconds: "Durata massima della perdita di tempo"
+        ntfy_url: "URL ntfy"
+        ntfy_priority: "Priorità ntfy"
+        admin_locale: "Lingua della console"
+        time_zone: "Fuso orario"
+        tod_morning_hour: "Inizio mattina"
+        tod_afternoon_hour: "Inizio pomeriggio"
+        tod_evening_hour: "Inizio sera"
+        tod_night_hour: "Inizio notte"
+        voice_clone_active: "Voce clonata"
+        voice_rotation_enabled: "Rotazione delle voci"
+        voice_rotation_voices: "Voci in rotazione"
+        default_tenant: "Tenant predefinito"
+        admin: "Super-admin"
+        active: "Attivo"
+        calls: "Chiamate"
+        contacts: "Contatti"
+        rules: "Regole"
+      contact:
+        tenant: "Tenant"
+        phone: "Telefono"
+        name: "Nome"
+        whitelisted: "Fidato"
+        blacklisted: "Bloccato"
+        notes: "Note"
+        language: "Lingua"
+        phrases: "Frasi"
+        tags: "Etichette"
+      rule:
+        tenant: "Tenant"
+        rule_type: "Tipo"
+        value: "Valore"
+        action: "Azione"
+        priority: "Priorità"
+        description: "Descrizione"
+        active: "Attiva"
+      phrase:
+        tenant: "Tenant"
+        slug: "Slug"
+        label: "Titolo"
+        text_it: "Testo italiano"
+        text_en: "Testo inglese"
+        time_of_day: "Fascia oraria"
+        day_of_week: "Giorno della settimana"
+        kind: "Tipo"
+        render_status: "Stato dell'audio"
+        tags: "Etichette"
+      tag:
+        tenant: "Tenant"
+        name: "Nome"
+    errors:
+      or_connector: " o "
+      messages:
+        record_invalid: "Salvataggio non riuscito: %{errors}"
+        restrict_dependent_destroy:
+          has_one: "Esistono ancora dati collegati (%{record})"
+          has_many: "Esistono ancora dati collegati (%{record})"
+      models:
+        tenant:
+          attributes:
+            base:
+              tod_hours_out_of_range: "Le ore di inizio delle fasce orarie devono essere numeri interi da 0 a 23"
+              tod_hours_out_of_order: "Le fasce orarie devono essere in ordine: mattina < pomeriggio < sera < notte"
+              tod_hours_not_distinct: "Le fasce orarie devono iniziare a ore diverse"
+            email:
+              blank: "non può essere vuota"
+            password:
+              blank: "non può essere vuota"
+              required_for_new_tenant: "è obbligatoria per un nuovo tenant"
+            slug:
+              invalid: "può contenere solo lettere minuscole, cifre, punto, trattino e underscore"
+            mobile_number:
+              invalid: "deve essere in formato E.164 (+ e cifre)"
+              country_code_required: "deve includere il prefisso internazionale (es. +393331234567)"
+            dedicated_number:
+              invalid: "deve essere in formato E.164 (+ e cifre)"
+              country_code_required: "deve includere il prefisso internazionale (es. +393331234567)"
+            forward_back_number:
+              invalid: "deve essere in formato E.164 (+ e cifre)"
+              country_code_required: "deve includere il prefisso internazionale (es. +393331234567)"
+              prefix_not_allowed: "deve iniziare con %{prefixes}"
+            railsdav_username:
+              invalid: "può contenere solo lettere, cifre, punto, trattino e underscore"
+            voice_rotation_voices:
+              unknown_voices: "contiene voci sconosciute o non tue: %{voices}"
+            voice_clone_active:
+              consent_required: "richiede il consenso prima dell'attivazione"
+              sample_required: "richiede il caricamento di un campione vocale"
+            greeting_variant:
+              unknown_phrase: "deve indicare una frase esistente"
+            greeting_tone:
+              unknown_tone: "deve essere uno tra: %{tones}"
+            screening_speech_timeout:
+              invalid: "deve essere 'auto' o un numero intero tra 1 e 60"
+            default_tenant:
+              already_taken: "esiste già: può essercene uno solo"
+            time_zone:
+              unknown_time_zone: "non riconosciuto"
+            ntfy_url:
+              invalid: "deve essere un URL http(s) valido oppure 'disabled'"
+              not_public: "deve puntare solo a indirizzi pubblici"
+        rule:
+          attributes:
+            value:
+              invalid_regex: "non è un'espressione regolare valida"
+              regex_too_slow: "contiene un'espressione regolare troppo lenta da valutare (possibile ReDoS)"
+            action:
+              blank: "non può essere vuota"
+              keyword_must_block: "deve essere «blocca» per una regola a parola chiave"
+        phrase:
+          attributes:
+            base:
+              text_missing: "Serve il testo in almeno una lingua"
+            slug:
+              reserved_slug: "è riservato alle frasi di sistema"
+              used_by_another_phrase: "è già usato da un'altra frase"
+            kind:
+              system_kind_fixed: "non può cambiare per le frasi di sistema"
+
+  helpers:
+    select:
+      prompt: "Seleziona"
+    submit:
+      create: "Crea %{model}"
+      update: "Aggiorna %{model}"
+      submit: "Salva %{model}"
+
+  support:
+    array:
+      words_connector: ", "
+      two_words_connector: " e "
+      last_word_connector: " e "
+
+  number:
+    format:
+      separator: ","
+      delimiter: "."
+      precision: 3
+      round_mode: default
+      significant: false
+      strip_insignificant_zeros: false
+    currency:
+      format:
+        format: "%n %u"
+        negative_format: "-%n %u"
+        unit: "$"
+        separator: ","
+        delimiter: "."
+        precision: 2
+        significant: false
+        strip_insignificant_zeros: false
+
+  date:
+    formats:
+      default: "%d/%m/%Y"
+      short: "%d %b"
+      long: "%d %B %Y"
+    day_names: [ domenica, lunedì, martedì, mercoledì, giovedì, venerdì, sabato ]
+    abbr_day_names: [ dom, lun, mar, mer, gio, ven, sab ]
+    month_names: [ ~, gennaio, febbraio, marzo, aprile, maggio, giugno, luglio, agosto, settembre, ottobre, novembre, dicembre ]
+    abbr_month_names: [ ~, gen, feb, mar, apr, mag, giu, lug, ago, set, ott, nov, dic ]
+    order:
+      - day
+      - month
+      - year
+
+  time:
+    formats:
+      default: "%d/%m/%Y %H:%M"
+      short: "%d %b %H:%M"
+      long: "%d %B %Y %H:%M"
+    am: "am"
+    pm: "pm"
+
+  datetime:
+    distance_in_words:
+      half_a_minute: "mezzo minuto"
+      less_than_x_seconds:
+        one: "meno di un secondo"
+        other: "meno di %{count} secondi"
+      x_seconds:
+        one: "1 secondo"
+        other: "%{count} secondi"
+      less_than_x_minutes:
+        one: "meno di un minuto"
+        other: "meno di %{count} minuti"
+      x_minutes:
+        one: "1 minuto"
+        other: "%{count} minuti"
+      about_x_hours:
+        one: "circa un'ora"
+        other: "circa %{count} ore"
+      x_days:
+        one: "1 giorno"
+        other: "%{count} giorni"
+      about_x_months:
+        one: "circa un mese"
+        other: "circa %{count} mesi"
+      x_months:
+        one: "1 mese"
+        other: "%{count} mesi"
+      about_x_years:
+        one: "circa un anno"
+        other: "circa %{count} anni"
+      over_x_years:
+        one: "oltre un anno"
+        other: "oltre %{count} anni"
+      almost_x_years:
+        one: "quasi un anno"
+        other: "quasi %{count} anni"
+    prompts:
+      year: "Anno"
+      month: "Mese"
+      day: "Giorno"
+      hour: "Ora"
+      minute: "Minuto"
+      second: "Secondi"
+    relative:
+      future: "tra %{time}"
+      past: "%{time} fa"

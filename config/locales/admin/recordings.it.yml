@@ -1,0 +1,9 @@
+it:
+  admin:
+    recordings:
+      empty: "Nessuna registrazione ancora."
+      my_recordings: "Le mie registrazioni (%{name})"
+      tenant_filter_label: "Filtra le registrazioni per tenant"
+      detail: "Dettagli"
+      player_label: "Registrazione di %{caller}, %{time}"
+      streamed: "Al primo ascolto viene scaricata da Telnyx."

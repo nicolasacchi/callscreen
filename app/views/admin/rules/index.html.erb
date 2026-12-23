@@ -1,0 +1,44 @@
+<% content_for :title, t(".title") %>
+<h1><%= t(".title") %></h1>
+
+<div class="toolbar">
+  <%= link_to t(".new"), new_admin_rule_path, class: "btn btn-primary btn-sm" %>
+</div>
+
+<% if @rules.empty? %>
+  <div class="empty-state"><%= t(".empty") %></div>
+<% else %>
+<table>
+  <thead>
+    <tr>
+      <th><%= t(".type") %></th>
+      <th><%= t(".value") %></th>
+      <th><%= t(".action") %></th>
+      <th><%= t(".active") %></th>
+      <th><%= t(".priority") %></th>
+      <th><%= t(".hits") %></th>
+      <th><%= t(".description") %></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <% @rules.each do |rule| %>
+      <tr>
+        <td><%= t("admin.rules.type_values.#{rule.rule_type}") %></td>
+        <td><code><%= rule.value %></code></td>
+        <td>
+          <span class="badge badge-<%= rule.action_block? ? 'spam' : 'legit' %>"><%= t("admin.rules.rule_action_values.#{rule.action}") %></span>
+        </td>
+        <td><%= rule.active? ? t("admin.yes_label") : t("admin.no_label") %></td>
+        <td><%= rule.priority %></td>
+        <td><%= rule.hit_count %></td>
+        <td><%= rule.description %></td>
+        <td class="actions">
+          <%= link_to t("admin.actions.edit"), edit_admin_rule_path(rule), class: "btn btn-sm" %>
+          <%= button_to t("admin.actions.delete"), admin_rule_path(rule), method: :delete, class: "btn btn-danger btn-sm", data: { turbo_confirm: t(".confirm_delete") } %>
+        </td>
+      </tr>
+    <% end %>
+  </tbody>
+</table>
+<% end %>

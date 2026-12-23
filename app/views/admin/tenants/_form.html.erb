@@ -1,0 +1,95 @@
+<%= form_with(model: @tenant, url: form_url, method: form_method, class: "card") do |f| %>
+  <% if @tenant.errors.any? %>
+    <div class="flash alert">
+      <%= @tenant.errors.full_messages.to_sentence %>
+    </div>
+  <% end %>
+
+  <h3><%= t("admin.tenants.sections.identity") %></h3>
+  <div class="form-group"><%= f.label :name %>             <%= f.text_field :name %></div>
+  <div class="form-group"><%= f.label :slug %>             <%= f.text_field :slug %></div>
+  <div class="form-group"><%= f.label :email %>            <%= f.email_field :email %></div>
+  <div class="form-group">
+    <%= f.label :password, t(@tenant.persisted? ? "admin.tenants.form.new_password" : "admin.tenants.form.initial_password") %>
+    <%= f.password_field :password, autocomplete: "new-password" %>
+  </div>
+  <div class="form-group">
+    <%= f.label :password_confirmation %>
+    <%= f.password_field :password_confirmation, autocomplete: "new-password" %>
+  </div>
+
+  <h3><%= t("admin.tenants.sections.routing") %></h3>
+  <div class="form-group">
+    <%= f.label :mobile_number, t("admin.tenants.form.mobile") %>
+    <%= f.text_field :mobile_number %>
+  </div>
+  <div class="form-group">
+    <%= f.label :forward_back_number, t("admin.tenants.form.forward_back") %>
+    <%= f.text_field :forward_back_number %>
+  </div>
+  <div class="form-group">
+    <%= f.label :dedicated_number, t("admin.tenants.form.dedicated") %>
+    <%= f.text_field :dedicated_number %>
+    <small style="color: var(--text-muted);"><%= t("admin.tenants.form.dedicated_hint_html") %></small>
+  </div>
+  <div class="form-group">
+    <%= f.label :railsdav_username, t("admin.tenants.form.railsdav") %>
+    <%= f.text_field :railsdav_username %>
+  </div>
+
+  <h3><%= t("admin.tenants.sections.greeting") %></h3>
+  <div class="form-group">
+    <%= f.label :greeting_variant %>
+    <%= f.select :greeting_variant, GreetingCatalog::SLUGS.map { |slug| [ t("admin.tenants.greeting_variants.#{slug}"), slug ] } %>
+  </div>
+  <div class="form-group">
+    <%= f.label :greeting_voice %>
+    <%= f.select :greeting_voice, Tenant::ALLOWED_VOICES.map { |voice| [ t("admin.tenants.greeting_voices.#{voice}"), voice ] } %>
+  </div>
+  <div class="form-group">
+    <%= f.label :greeting_tone %>
+    <%= f.select :greeting_tone, GreetingCatalog::TONE_SLUGS.map { |tone| [ t("admin.tenants.greeting_tones.#{tone}"), tone ] } %>
+  </div>
+  <div class="form-group">
+    <%= f.label :greeting_language %>
+    <%= render "admin/tenants/greeting_language", f: f %>
+  </div>
+
+  <h3><%= t("admin.tenants.sections.tuning") %></h3>
+  <div class="form-group"><%= f.label :spam_sensitivity, t("admin.tenants.form.spam_sensitivity") %>            <%= f.number_field :spam_sensitivity, step: 0.05, min: 0, max: 1 %></div>
+  <div class="form-group"><%= f.label :screening_speech_timeout %>    <%= f.text_field :screening_speech_timeout %></div>
+  <div class="form-group"><%= f.label :max_recording_seconds, t("admin.tenants.form.max_recording") %> <%= f.number_field :max_recording_seconds, min: 5, max: 600 %></div>
+
+  <h3><%= t("admin.tenants.sections.abuse") %></h3>
+  <div class="form-group"><%= f.label :max_calls_per_caller_per_day, t("admin.tenants.form.max_calls") %>  <%= f.number_field :max_calls_per_caller_per_day, min: 1, max: 1000 %></div>
+  <div class="form-group"><%= f.label :auto_blacklist_threshold %>      <%= f.number_field :auto_blacklist_threshold, min: 1, max: 100 %></div>
+  <div class="form-group"><%= f.label :auto_blacklist_window_days %>    <%= f.number_field :auto_blacklist_window_days, min: 1, max: 365 %></div>
+
+  <h3><%= t("admin.tenants.sections.spam_response") %></h3>
+  <div class="form-group">
+    <%= f.label :spam_response_mode, t("admin.tenants.form.response_mode") %>
+    <%= f.select :spam_response_mode, Tenant::SPAM_RESPONSE_MODES.map { |mode| [ t("admin.tenants.response_modes.#{mode}"), mode ] } %>
+    <small style="color: var(--text-muted);"><%= t("admin.tenants.form.response_mode_hint") %></small>
+  </div>
+  <div class="form-group">
+    <%= f.label :spam_troll_max_seconds, t("admin.tenants.form.troll_max") %>
+    <%= f.number_field :spam_troll_max_seconds, min: 30, max: 300 %>
+  </div>
+
+  <h3><%= t("admin.tenants.sections.notification") %></h3>
+  <div class="form-group"><%= f.label :ntfy_url %>      <%= f.text_field :ntfy_url %></div>
+  <div class="form-group"><%= f.label :ntfy_priority %> <%= f.select :ntfy_priority, %w[min low default high max] %></div>
+
+  <h3><%= t("admin.tenants.sections.permissions") %></h3>
+  <div class="form-group form-check">
+    <%= f.check_box :admin %>
+    <%= f.label :admin, t("admin.tenants.form.admin") %>
+  </div>
+  <div class="form-group form-check">
+    <%= f.check_box :active %>
+    <%= f.label :active, t("admin.tenants.form.active") %>
+  </div>
+
+  <%= f.submit class: "btn btn-primary" %>
+  <%= link_to t("admin.actions.cancel"), admin_tenants_path, class: "btn" %>
+<% end %>

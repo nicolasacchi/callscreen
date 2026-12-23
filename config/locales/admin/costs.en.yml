@@ -1,0 +1,35 @@
+en:
+  admin:
+    costs:
+      periods:
+        "7d": "7d"
+        "30d": "30d"
+        "90d": "90d"
+      # Sunday first, matching the day index of the heatmap.
+      weekdays: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+      weekdays_short: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+      index:
+        title: "Costs"
+        scope: "Scope:"
+        all_tenants: "All tenants"
+        one_tenant: "Tenant: %{name}"
+        view_all: "view all tenants"
+        total: "Total (%{days}d)"
+        telnyx: "Telnyx voice"
+        llm: "OpenRouter LLM"
+        per_call: "$ / call"
+        calls_count: "%{count} calls"
+        month_to_date: "Month to date"
+        daily_spend: "Daily spend (%{days} days)"
+        top_contacts: "Top contacts"
+        caller: "Caller"
+        spend: "Spend"
+        anonymous: "(anonymous)"
+        no_spend: "No spend in this period."
+        time_pattern: "Time-of-day pattern"
+        heatmap_note: "Hours in %{zone}. Darker = higher spend."
+        per_tenant: "Per-tenant rollup"
+        tenant: "Tenant"
+        calls: "Calls"
+        deleted: "(deleted)"
+        footnote_html: "Pricing assumes %{voice}/min for Telnyx voice and %{input}/M input + %{output}/M output tokens for OpenRouter. Override with <code>CALLSCREEN_TELNYX_USD_PER_MIN</code>, <code>CALLSCREEN_MOONSHOT_INPUT_USD_PER_1M</code>, <code>CALLSCREEN_MOONSHOT_OUTPUT_USD_PER_1M</code>. Pre-rollout calls have estimated Telnyx costs (recording length, not billed lifetime); new calls capture <code>answered_at</code>..<code>hung_up_at</code> directly."

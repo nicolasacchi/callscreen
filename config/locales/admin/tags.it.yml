@@ -1,0 +1,12 @@
+it:
+  admin:
+    tags:
+      index:
+        title: "Etichette"
+        intro: "Le etichette collegano frasi e contatti: chi ha l'etichetta «famiglia» sente le frasi con l'etichetta «famiglia». Si creano da sole quando ne scrivi una nuova nel modulo di una frase o di un contatto."
+        phrases: "Frasi"
+        contacts: "Contatti"
+        confirm_delete: "Eliminare l'etichetta «%{name}»? Frasi e contatti non vengono eliminati, perdono solo l'etichetta."
+        empty: "Ancora nessuna etichetta. Aggiungile dal modulo di una frase o di un contatto."
+      destroy:
+        done: "Etichetta «%{name}» eliminata."

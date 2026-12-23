@@ -1,0 +1,53 @@
+<% content_for :title, @tenant.display_name %>
+<h1><%= @tenant.display_name %></h1>
+
+<% yes_no = ->(value) { value ? t("admin.yes_label") : t("admin.no_label") } %>
+<div class="card">
+  <dl class="detail-grid">
+    <dt><%= t("admin.tenants.details.email") %></dt><dd><%= @tenant.email %></dd>
+    <dt><%= t("admin.tenants.details.slug") %></dt><dd><%= @tenant.slug %></dd>
+    <dt><%= t("admin.tenants.details.mobile") %></dt><dd><%= phone_link(@tenant.mobile_number) %></dd>
+    <dt><%= t("admin.tenants.details.forward_back") %></dt><dd><%= phone_link(@tenant.forward_back_number) %></dd>
+    <dt><%= t("admin.tenants.details.dedicated") %></dt><dd><%= @tenant.dedicated_number || t("admin.tenants.details.no_dedicated") %></dd>
+    <dt><%= t("admin.tenants.details.railsdav") %></dt><dd><%= @tenant.railsdav_username || "—" %></dd>
+    <dt><%= t("admin.tenants.details.default") %></dt><dd><%= yes_no.(@tenant.default?) %></dd>
+    <dt><%= t("admin.tenants.details.admin") %></dt><dd><%= yes_no.(@tenant.super_admin?) %></dd>
+    <dt><%= t("admin.tenants.details.active") %></dt><dd><%= yes_no.(@tenant.active?) %></dd>
+  </dl>
+  <p style="margin-top: 1rem;">
+    <%= link_to t("admin.actions.edit"), edit_admin_tenant_path(@tenant), class: "btn" %>
+    <% unless @tenant.default? %>
+      <%= button_to t("admin.tenants.delete"), admin_tenant_path(@tenant),
+                    method: :delete,
+                    class: "btn btn-danger",
+                    form: { style: "display:inline;" },
+                    data: { turbo_confirm: t("admin.tenants.delete_confirm", name: @tenant.display_name) } %>
+    <% end %>
+  </p>
+</div>
+
+<div class="card">
+  <h3><%= t("admin.tenants.recent_calls.title") %></h3>
+  <% if @recent_calls.to_a.any? %>
+    <table>
+      <thead>
+        <tr>
+          <th><%= t("admin.columns.from") %></th>
+          <th><%= t("admin.columns.status") %></th>
+          <th><%= t("admin.tenants.recent_calls.when") %></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% @recent_calls.each do |call| %>
+          <tr>
+            <td><%= call.contact_name %></td>
+            <td><%= call_status_badge(call.status) %></td>
+            <td><%= link_to admin_time(call.created_at), admin_call_path(call, tenant_id: @tenant.id) %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  <% else %>
+    <div class="empty-state"><%= t("admin.tenants.recent_calls.empty") %></div>
+  <% end %>
+</div>

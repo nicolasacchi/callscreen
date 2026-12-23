@@ -1,0 +1,29 @@
+<% content_for :title, t(".title") %>
+<h1><%= t(".title") %></h1>
+<p style="color: var(--text-muted);"><%= t(".intro") %></p>
+
+<% if @tags.any? %>
+  <table>
+    <thead>
+      <tr><th><%= t("admin.columns.name") %></th><th><%= t(".phrases") %></th><th><%= t(".contacts") %></th><th></th></tr>
+    </thead>
+    <tbody>
+      <% @tags.each do |tag| %>
+        <tr>
+          <td><strong><%= tag.name %></strong></td>
+          <td><%= @phrase_counts[tag.id].to_i %></td>
+          <td><%= @contact_counts[tag.id].to_i %></td>
+          <td>
+            <% if tag.tenant_id == viewing_tenant.id %>
+              <%= button_to t("admin.actions.delete"), admin_tag_path(tag), method: :delete,
+                            class: "btn btn-danger btn-sm",
+                            data: { turbo_confirm: t(".confirm_delete", name: tag.name) } %>
+            <% end %>
+          </td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% else %>
+  <div class="empty-state"><%= t(".empty") %></div>
+<% end %>

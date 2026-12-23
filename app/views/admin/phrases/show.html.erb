@@ -1,0 +1,35 @@
+<% content_for :title, @phrase.label %>
+<h1><%= @phrase.label %></h1>
+
+<div class="card">
+  <dl class="detail-grid">
+    <dt><%= t(".slug") %></dt>          <dd><code><%= @phrase.slug %></code></dd>
+    <dt><%= t(".owner") %></dt>         <dd><%= if @phrase.tenant_id.nil? then t(".shared") elsif @phrase.tenant_id == current_tenant.id then t(".yours") else viewing_tenant.display_name end %></dd>
+    <dt><%= t(".time_of_day") %></dt>   <dd><%= t("admin.phrases.time_values.#{@phrase.time_of_day}") %></dd>
+    <dt><%= t(".day_of_week") %></dt>   <dd><%= t("admin.phrases.day_values.#{@phrase.day_of_week}") %></dd>
+    <dt><%= t(".render_status") %></dt> <dd>
+      <span class="badge badge-<%= @phrase.render_status == 'rendered' ? 'legit' : 'uncertain' %>">
+        <%= t("admin.phrases.render_status_values.#{@phrase.render_status}") %>
+      </span>
+      <% if @phrase.last_rendered_at %>
+        <small style="color: var(--text-muted);"> · <%= admin_time(@phrase.last_rendered_at) %></small>
+      <% end %>
+      <% if @phrase.last_render_error.present? %>
+        <br><small style="color: var(--danger);"><%= @phrase.last_render_error %></small>
+      <% end %>
+    </dd>
+    <dt><%= t(".italian") %></dt>       <dd><%= @phrase.text_it.presence || "—" %></dd>
+    <dt><%= t(".english") %></dt>       <dd><%= @phrase.text_en.presence || "—" %></dd>
+    <dt><%= t(".tags") %></dt>          <dd><%= @phrase.tags.pluck(:name).join(", ").presence || "—" %></dd>
+  </dl>
+</div>
+
+<% if @phrase.tenant_id == viewing_tenant.id %>
+  <div class="actions" style="margin-top: 1rem;">
+    <%= link_to t("admin.actions.edit"), edit_admin_phrase_path(@phrase), class: "btn btn-primary btn-sm" %>
+    <%= button_to t(".rerender"), rerender_admin_phrase_path(@phrase), method: :post, class: "btn btn-sm" %>
+    <%= button_to t("admin.actions.delete"), admin_phrase_path(@phrase), method: :delete,
+                  class: "btn btn-danger btn-sm",
+                  data: { turbo_confirm: t(".confirm_delete") } %>
+  </div>
+<% end %>

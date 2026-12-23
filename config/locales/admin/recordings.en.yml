@@ -1,0 +1,9 @@
+en:
+  admin:
+    recordings:
+      empty: "No recordings yet."
+      my_recordings: "My recordings (%{name})"
+      tenant_filter_label: "Filter recordings by tenant"
+      detail: "Detail"
+      player_label: "Recording of %{caller}, %{time}"
+      streamed: "Streamed from Telnyx on first play."

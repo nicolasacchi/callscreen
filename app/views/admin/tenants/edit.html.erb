@@ -1,0 +1,5 @@
+<% title = t("admin.tenants.edit", name: @tenant.display_name) %>
+<% content_for :title, title %>
+<h1><%= title %></h1>
+
+<%= render "form", form_url: admin_tenant_path(@tenant), form_method: :patch %>

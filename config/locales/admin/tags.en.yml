@@ -1,0 +1,12 @@
+en:
+  admin:
+    tags:
+      index:
+        title: "Tags"
+        intro: "Tags group phrases and contacts so you can route a \"family\" tag to a \"family\" pool of phrases. Authored automatically when you type a new tag in a Phrase or Contact form."
+        phrases: "Phrases"
+        contacts: "Contacts"
+        confirm_delete: "Remove tag '%{name}'? Phrases and contacts won't be deleted, just untagged."
+        empty: "No tags yet. Add some via the phrase or contact forms."
+      destroy:
+        done: "Tag '%{name}' removed."

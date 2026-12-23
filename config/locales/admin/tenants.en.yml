@@ -1,0 +1,98 @@
+en:
+  admin:
+    tenants:
+      new: "New tenant"
+      edit: "Edit %{name}"
+      view: "View"
+      created: "Tenant %{name} created."
+      updated: "Tenant updated."
+      deleted: "Tenant deleted."
+      default_not_deletable: "Cannot delete the default tenant."
+      not_deleted: "Cannot delete: %{reason}"
+      has_dependents: "tenant has dependent records"
+      delete: "Delete tenant"
+      delete_confirm: "Delete tenant %{name}? This cannot be undone."
+      columns:
+        email: "Email"
+        mobile: "Mobile"
+        dedicated: "Dedicated"
+        railsdav: "railsdav user"
+        default: "Default"
+        admin: "Admin"
+        active: "Active"
+      details:
+        email: "Email"
+        slug: "Slug"
+        mobile: "Mobile (carrier-forward source)"
+        forward_back: "Forward-back"
+        dedicated: "Dedicated number (B1 path)"
+        no_dedicated: "(none — shared Telnyx number)"
+        railsdav: "railsdav username"
+        default: "Default tenant"
+        admin: "Super-admin"
+        active: "Active"
+      recent_calls:
+        title: "Last 20 calls (this tenant)"
+        when: "When"
+        empty: "No calls yet for this tenant."
+      sections:
+        identity: "Identity"
+        routing: "Routing"
+        greeting: "Greeting"
+        tuning: "Screener tuning"
+        abuse: "Anti-abuse"
+        spam_response: "Spam response"
+        notification: "Notification"
+        permissions: "Permissions"
+      form:
+        new_password: "New password (leave blank to keep)"
+        initial_password: "Initial password"
+        mobile: "Mobile (carrier-forward source, E.164)"
+        forward_back: "Forward-back (E.164)"
+        dedicated: "Dedicated Telnyx number (B1 path; optional)"
+        dedicated_hint_html: >-
+          Leave blank for the default B2 path (shared number + History-Info routing).
+          <strong>If this tenant has its own Telnyx number, set it HERE</strong> — not
+          just in Mobile. Tenant resolution matches <code>dedicated_number</code> against the
+          Telnyx <em>to</em> first; a number set only in Mobile won't route inbound calls.
+        railsdav: "railsdav username (links to your contacts)"
+        spam_sensitivity: "Spam confidence threshold (higher = fewer calls marked spam)"
+        max_recording: "Max voicemail length (seconds)"
+        max_calls: "Max calls per caller (per 15 min)"
+        response_mode: "Response mode for known-spam callers"
+        response_mode_hint: "Applied to railsdav-spam matches and local blacklist hits. Rate-limit and rule-block always silent regardless of mode."
+        troll_max: "Max time-waster duration (seconds)"
+        admin: "Super-admin (can manage other tenants)"
+        active: "Active"
+      response_modes:
+        silent: "Silent reject (no audio, $0)"
+        polite_disclose: "Polite disclose (short message, hangup)"
+        time_waster: "Time-waster (chained playback, ~90s)"
+      greeting_variants:
+        formal_lei: "Formal address (Lei)"
+        informal_tu: "Informal address (tu)"
+        business_meeting: "In a meeting"
+        brief_lei: "Short, formal"
+        brief_tu: "Short, informal"
+        apologetic: "Apologetic"
+        direct: "Direct, no apology"
+        warm: "Warm, friendly"
+        delegate_voicemail: "Delegate to voicemail"
+        bilingual_short: "Italian + English"
+      greeting_voices:
+        if_sara: "Italian female (warm)"
+        im_nicola: "Italian male (calm)"
+        af_heart: "English female (warm)"
+        am_michael: "English male (calm)"
+        cb_it: "Italian (Chatterbox default)"
+        cb_en: "English (Chatterbox default)"
+        alice: "alice"
+        man: "man"
+        woman: "woman"
+      greeting_tones:
+        natural: "Natural pace"
+        slow: "Slow & clear"
+      greeting_languages:
+        it-IT: "Italian"
+        en-US: "English"
+        other: "%{code} (callers hear Italian)"

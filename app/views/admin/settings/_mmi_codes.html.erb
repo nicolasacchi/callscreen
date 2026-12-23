@@ -1,0 +1,4 @@
+<% width = rows.map { |code, _text| code.length }.max + 4 %>
+<pre style="background: var(--bg); padding: 0.75rem; border-radius: 6px; font-size: 0.8rem;">
+<% rows.each do |code, text| %><%= "#{code.ljust(width)}#{text}".rstrip %>
+<% end %></pre>

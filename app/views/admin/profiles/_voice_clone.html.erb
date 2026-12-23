@@ -1,0 +1,111 @@
+<div class="card">
+  <h3><%= t("admin.voice_samples.title") %></h3>
+  <p style="font-size: 0.875rem; color: var(--text-muted);"><%= t("admin.voice_samples.intro_html") %></p>
+
+  <% if @tenant.voice_sample_path.present? %>
+    <div style="background: var(--bg); padding: 0.75rem; border-radius: 6px; margin: 0.75rem 0; font-size: 0.875rem;">
+      <strong><%= t("admin.voice_samples.current_sample") %></strong> <code><%= @tenant.voice_sample_path %></code><br>
+      <% if @tenant.voice_clone_consent_at %>
+        <small style="color: var(--text-muted);"><%= t("admin.voice_samples.consent_recorded", time: admin_time(@tenant.voice_clone_consent_at)) %></small><br>
+      <% end %>
+      <% if @tenant.voice_clone_rendered_at %>
+        <small style="color: var(--success);"><%= t("admin.voice_samples.rendered", time: admin_time(@tenant.voice_clone_rendered_at)) %></small>
+      <% else %>
+        <small style="color: var(--warning);"><%= t("admin.voice_samples.not_rendered") %></small>
+      <% end %>
+    </div>
+
+    <%= button_to t("admin.voice_samples.render_now"), admin_enqueue_voice_clone_render_path,
+                  method: :post, class: "btn btn-sm",
+                  form: { style: "display:inline-block; margin-right: 0.5rem;" } %>
+    <%= button_to t("admin.voice_samples.remove"), admin_voice_sample_path,
+                  method: :delete, class: "btn btn-sm btn-danger",
+                  form: { style: "display:inline-block;" },
+                  data: { turbo_confirm: t("admin.voice_samples.remove_confirm") } %>
+  <% else %>
+    <p style="color: var(--text-muted); font-size: 0.875rem;"><%= t("admin.voice_samples.empty") %></p>
+  <% end %>
+
+  <%= form_with(url: admin_voice_sample_path, method: :post, multipart: true,
+                class: "card", style: "margin-top: 1rem; padding: 1rem; background: var(--bg);") do %>
+    <div class="form-group">
+      <label for="voice_sample"><%= t("admin.voice_samples.file") %></label>
+      <input type="file" name="voice_sample" id="voice_sample" accept="audio/*" required>
+      <small style="color: var(--text-muted);"><%= t("admin.voice_samples.file_hint") %></small>
+    </div>
+    <div class="form-group form-check" style="background: rgba(245,158,11,0.08); padding: 0.75rem; border-radius: 4px; border-left: 3px solid var(--warning);">
+      <input type="checkbox" name="voice_clone_consent" id="voice_clone_consent" value="1" required>
+      <label for="voice_clone_consent" style="display: inline; margin-left: 0.5rem;"><%= t("admin.voice_samples.consent_html") %></label>
+    </div>
+    <%= submit_tag t("admin.voice_samples.upload"), class: "btn btn-primary" %>
+  <% end %>
+
+  <hr style="border: 0; border-top: 1px solid var(--border); margin: 1.25rem 0;">
+
+  <h4><%= t("admin.voice_samples.options.title") %></h4>
+  <% form_disabled = !@tenant.voice_sample_path.present? %>
+  <%
+    rotation_choices = GreetingCatalog::VOICE_SLUGS.map { |voice| [ voice, "#{t("admin.tenants.greeting_voices.#{voice}")} — #{voice}" ] }
+    if @tenant.voice_clone_rendered_at
+      rotation_choices.unshift([ @tenant.cloned_voice_dir, "#{t("admin.voice_samples.options.clone_voice")} (#{@tenant.cloned_voice_dir})" ])
+    end
+    selected_rotation = @tenant.voice_rotation_voice_list
+  %>
+  <%= form_with(model: @tenant, url: admin_profile_path, method: :patch) do |f| %>
+    <div class="form-group form-check">
+      <%= f.check_box :voice_clone_active, disabled: form_disabled %>
+      <%= f.label :voice_clone_active, t("admin.voice_samples.options.use_clone") %>
+      <% if form_disabled %>
+        <small style="display: block; color: var(--text-muted);"><%= t("admin.voice_samples.options.sample_needed") %></small>
+      <% end %>
+    </div>
+
+    <div class="form-group form-check" style="margin-top: 1rem;">
+      <%= f.check_box :voice_rotation_enabled %>
+      <%= f.label :voice_rotation_enabled, t("admin.voice_samples.options.rotation") %>
+      <small style="display: block; color: var(--text-muted);"><%= t("admin.voice_samples.options.rotation_hint_html", position: @tenant.voice_rotation_index) %></small>
+    </div>
+
+    <fieldset class="form-group" style="margin-left: 1.5rem; border: 0; padding: 0;">
+      <legend style="font-size: 0.875rem; color: var(--text-muted);"><%= t("admin.voice_samples.options.rotation_voices") %></legend>
+      <%# Hidden empty value so the param always arrives, even when no boxes are ticked %>
+      <input type="hidden" name="tenant[voice_rotation_voices][]" value="">
+      <% rotation_choices.each do |voice_id, label| %>
+        <div class="form-check">
+          <input type="checkbox"
+                 name="tenant[voice_rotation_voices][]"
+                 id="rotation_<%= voice_id %>"
+                 value="<%= voice_id %>"
+                 <%= "checked" if selected_rotation.include?(voice_id) %>>
+          <label for="rotation_<%= voice_id %>"><%= label %></label>
+        </div>
+      <% end %>
+      <small style="display: block; color: var(--text-muted); margin-top: 0.25rem;"><%= t("admin.voice_samples.options.rotation_voices_hint_html") %></small>
+    </fieldset>
+
+    <hr style="border: 0; border-top: 1px solid var(--border); margin: 1.25rem 0;">
+    <h4><%= t("admin.voice_samples.pool.title") %></h4>
+    <% default_pool_ids = @tenant.tenant_phrases.pluck(:phrase_id) %>
+    <fieldset class="form-group" style="margin-left: 1.5rem; border: 0; padding: 0;">
+      <legend style="font-size: 0.875rem; color: var(--text-muted);"><%= t("admin.voice_samples.pool.phrases") %></legend>
+      <input type="hidden" name="tenant[default_pool_phrase_ids][]" value="">
+      <% Phrase.visible_to(@tenant).where(kind: "user").order(:time_of_day, :slug).each do |phrase| %>
+        <div class="form-check">
+          <input type="checkbox"
+                 name="tenant[default_pool_phrase_ids][]"
+                 id="default_phrase_<%= phrase.id %>"
+                 value="<%= phrase.id %>"
+                 <%= "checked" if default_pool_ids.include?(phrase.id) %>>
+          <label for="default_phrase_<%= phrase.id %>">
+            <%= phrase.label %> —
+            <code><%= phrase.slug %></code>
+            <small style="color: var(--text-muted);">(<%= t("admin.voice_samples.pool.times_of_day.#{phrase.time_of_day}") %>)</small>
+          </label>
+        </div>
+      <% end %>
+      <small style="display: block; color: var(--text-muted); margin-top: 0.5rem;"><%= t("admin.voice_samples.pool.add_more_html", link: link_to(t("admin.nav.phrases"), admin_phrases_path)) %></small>
+    </fieldset>
+
+    <%= f.submit t("admin.actions.save"), class: "btn btn-primary" %>
+  <% end %>
+</div>

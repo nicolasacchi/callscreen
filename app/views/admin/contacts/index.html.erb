@@ -1,0 +1,64 @@
+<% content_for :title, t("admin.nav.contacts") %>
+<h1><%= t("admin.nav.contacts") %></h1>
+
+<div class="toolbar">
+  <%= form_tag admin_contacts_path, method: :get, style: "display: flex; gap: 0.5rem; align-items: center;" do %>
+    <%= hidden_field_tag :tenant_id, params[:tenant_id], id: nil if params[:tenant_id].present? %>
+    <input type="text" name="q" value="<%= params[:q] %>" placeholder="<%= t("admin.contacts.search_placeholder") %>" aria-label="<%= t("admin.contacts.search_label") %>">
+    <select name="list" aria-label="<%= t("admin.contacts.list_filter_label") %>" onchange="this.form.submit()">
+      <option value=""><%= t("admin.contacts.lists.all") %></option>
+      <% %w[trusted blocked].each do |list| %>
+        <option value="<%= list %>" <%= "selected" if params[:list] == list %>><%= t("admin.contacts.lists.#{list}") %></option>
+      <% end %>
+    </select>
+    <button type="submit" class="btn btn-sm"><%= t("admin.actions.search") %></button>
+  <% end %>
+  <%= link_to t("admin.contacts.new_title"), new_admin_contact_path, class: "btn btn-primary btn-sm" %>
+</div>
+
+<% if @contacts.none? %>
+  <div class="empty-state">
+    <% if params[:q].present? %>
+      <%= t("admin.contacts.empty_filtered", q: params[:q]) %>
+    <% elsif params[:list].present? %>
+      <%= t("admin.contacts.empty_list") %>
+    <% else %>
+      <%= t("admin.contacts.empty_html") %>
+    <% end %>
+  </div>
+<% else %>
+<table>
+  <thead>
+    <tr>
+      <th><%= t("admin.columns.phone") %></th>
+      <th><%= t("admin.columns.name") %></th>
+      <th><%= t("admin.contacts.whitelist") %></th>
+      <th><%= t("admin.contacts.blacklist") %></th>
+      <th><%= t("admin.nav.calls") %></th>
+      <th><%= t("admin.contacts.last_called") %></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <% @contacts.each do |contact| %>
+      <tr>
+        <td>
+          <%= link_to contact.phone, admin_contact_path(contact) %>
+          <% if contact.phone.present? %>
+            <% call_label = t("admin.contacts.call_number", number: contact.phone) %>
+            <%= link_to "📞", "tel:#{contact.phone}", title: call_label, aria: { label: call_label }, style: "text-decoration: none; margin-left: 0.25rem;" %>
+          <% end %>
+        </td>
+        <td><%= contact.name %></td>
+        <td><%= t("admin.yes_label") if contact.whitelisted? %></td>
+        <td><%= t("admin.yes_label") if contact.blacklisted? %></td>
+        <td><%= contact.calls_count %></td>
+        <td><%= admin_time(contact.last_called_at) %></td>
+        <td><%= link_to t("admin.actions.edit"), edit_admin_contact_path(contact), class: "btn btn-sm" %></td>
+      </tr>
+    <% end %>
+  </tbody>
+</table>
+<% end %>
+
+<%= render "admin/shared/pagination" %>

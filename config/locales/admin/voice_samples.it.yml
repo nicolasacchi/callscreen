@@ -1,0 +1,65 @@
+it:
+  admin:
+    voice_samples:
+      title: "La tua voce (clone)"
+      intro_html: >-
+        Carica un campione della tua voce di 10–30 secondi. Il filtro potrà salutare
+        chi chiama con <strong>la tua voce</strong> invece di quella predefinita
+        di Kokoro. Funziona con Chatterbox TTS.
+      current_sample: "Campione attuale:"
+      consent_recorded: "Consenso registrato il %{time}"
+      rendered: "✓ Audio clonato generato il %{time}"
+      not_rendered: "⏳ Non ancora generato. La generazione parte quando carichi un campione con il consenso; se dopo qualche minuto l'audio non c'è ancora, premi «Rigenera ora»."
+      render_now: "Rigenera ora"
+      remove: "Rimuovi campione e clone"
+      remove_confirm: "Eliminare il campione vocale e tutto l'audio clonato? Tornerà la voce predefinita di Kokoro."
+      empty: "Nessun campione vocale caricato. Aggiungine uno qui sotto."
+      file: "Campione vocale (WAV / MP3 / M4A, ≤ 30 s, ≤ 5 MB)"
+      file_hint: >-
+        Consigli: parla in modo naturale per 15–30 secondi, una sola persona, senza musica di sottofondo.
+        Più il campione è pulito, migliore sarà il clone.
+      consent_html: >-
+        <strong>Acconsento alla sintesi della mia voce per salutare chi chiama.</strong>
+        So che il clone può essere imperfetto e che il filtro può usare questa voce
+        per qualsiasi chiamata in arrivo finché non la disattivo.
+      upload: "Carica campione"
+      options:
+        title: "Opzioni della voce"
+        clone_voice: "La mia voce clonata"
+        use_clone: "Usa la mia voce clonata per chi chiama (se la rotazione è disattivata)"
+        sample_needed: "Per attivarla carica prima un campione vocale."
+        rotation: "Rotazione: alterna più voci, una per chiamata"
+        rotation_hint_html: >-
+          Se attiva, ogni chiamata in arrivo usa la voce successiva dell'elenco qui sotto, al posto
+          della voce clonata e di quella predefinita. La posizione si conserva anche dopo gli
+          aggiornamenti; posizione attuale: <code>%{position}</code>.
+        rotation_voices: "Voci da includere nella rotazione:"
+        rotation_voices_hint_html: >-
+          Per chi parla inglese (lingua rilevata in automatico) le voci italiane della rotazione
+          vengono sostituite con le corrispondenti inglesi (<code>if_sara→af_heart</code>,
+          <code>im_nicola→am_michael</code>), così la lingua è sempre quella giusta.
+      pool:
+        title: "Frasi predefinite"
+        phrases: "Frasi da usare in rotazione (scelte in base alla fascia oraria della chiamata):"
+        add_more_html: "Puoi aggiungerne altre in %{link}."
+        times_of_day:
+          any: "sempre"
+          morning: "mattina"
+          afternoon: "pomeriggio"
+          evening: "sera"
+          night: "notte"
+      flash:
+        file_missing: "Scegli un file WAV o MP3 da caricare."
+        too_large: "File troppo grande (massimo %{max} MB)."
+        unsupported_type: "Tipo di file non supportato: %{type}. Formati ammessi: WAV, MP3, M4A."
+        unknown_type: "sconosciuto"
+        not_audio: "Il contenuto del file non è audio WAV, MP3 o M4A riconoscibile."
+        too_long: "Audio troppo lungo: %{duration} s (massimo %{max} s)."
+        duration: "%{seconds} s"
+        unknown_duration: "durata sconosciuta"
+        uploaded: "Campione vocale caricato (%{duration}). La tua voce clonata è in preparazione: quando è pronta, riselezionala nella rotazione se la usavi lì."
+        uploaded_without_consent: "Campione vocale caricato (%{duration}). Per generare il clone spunta il consenso e carica di nuovo il file."
+        removed: "Campione vocale e clone rimossi; è tornata la voce predefinita di Kokoro."
+        sample_required: "Carica un campione vocale prima di chiedere la generazione."
+        consent_required: "Conferma il consenso per il campione vocale prima di chiedere la generazione."
+        render_queued: "La tua voce clonata è in coda per la generazione. Possono volerci diversi minuti; questa pagina mostra quando è pronta. Se non compare, il server non è in grado di generare le voci da solo: chiedi a chi lo gestisce di avviare la generazione a mano."

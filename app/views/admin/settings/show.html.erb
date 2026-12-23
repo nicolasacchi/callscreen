@@ -1,0 +1,90 @@
+<% content_for :title, t("admin.nav.settings") %>
+<h1><%= t("admin.nav.settings") %></h1>
+
+<% telnyx_number = Setting.get("telnyx_phone_number") %>
+<% codes = "admin.settings.forwarding.codes" %>
+<% enable_all = "**004*#{telnyx_number}**20#" %>
+<div class="card">
+  <h3><%= t("admin.settings.phone.title") %></h3>
+  <dl class="detail-grid">
+    <dt><%= t("admin.settings.phone.telnyx_number") %></dt>
+    <dd><%= telnyx_number %> <small style="color: var(--text-muted);"><%= t("admin.settings.phone.telnyx_number_hint") %></small></dd>
+    <dt><%= t("admin.settings.phone.forward_to") %></dt>
+    <dd><%= ENV["FORWARD_NUMBER"].presence || t("admin.settings.phone.not_set") %> <small style="color: var(--text-muted);"><%= t("admin.settings.phone.forward_to_hint_html") %></small></dd>
+  </dl>
+</div>
+
+<div class="card">
+  <h3><%= t("admin.settings.forwarding.title") %></h3>
+  <p><%= t("admin.settings.forwarding.intro_html") %></p>
+
+  <h4 style="margin-top: 1rem; color: var(--text);"><%= t("admin.settings.forwarding.conditional_title") %></h4>
+  <p style="font-size: 0.85rem; color: var(--text-muted);"><%= t("admin.settings.forwarding.conditional_intro_html") %></p>
+  <%= render "mmi_codes", rows: [
+    [ "**61*#{telnyx_number}**5#",  t("#{codes}.no_answer_first", seconds: 5) ],
+    [ "**61*#{telnyx_number}**10#", t("#{codes}.no_answer", seconds: 10) ],
+    [ "**61*#{telnyx_number}**15#", t("#{codes}.no_answer", seconds: 15) ],
+    [ "**61*#{telnyx_number}**20#", t("#{codes}.no_answer_typical", seconds: 20) ],
+    [ "**61*#{telnyx_number}**25#", t("#{codes}.no_answer", seconds: 25) ],
+    [ "**61*#{telnyx_number}**30#", t("#{codes}.no_answer_max", seconds: 30) ],
+    [ "", "" ],
+    [ "**67*#{telnyx_number}#",     t("#{codes}.busy") ],
+    [ "**62*#{telnyx_number}#",     t("#{codes}.unreachable") ],
+    [ "", "" ],
+    [ enable_all,                   t("#{codes}.all_conditional") ],
+    [ "",                           t("#{codes}.all_conditional_note") ]
+  ] %>
+  <p style="font-size: 0.85rem; color: var(--text-muted);"><%= t("admin.settings.forwarding.seconds_note_html") %></p>
+
+  <h4 style="margin-top: 1.25rem; color: var(--text);"><%= t("admin.settings.forwarding.unconditional_title") %></h4>
+  <p style="font-size: 0.85rem; color: var(--text-muted);"><%= t("admin.settings.forwarding.unconditional_intro_html") %></p>
+  <%= render "mmi_codes", rows: [ [ "**21*#{telnyx_number}#", t("#{codes}.everything") ] ] %>
+
+  <h4 style="margin-top: 1.25rem; color: var(--text);"><%= t("admin.settings.forwarding.disable_title") %></h4>
+  <%= render "mmi_codes", rows: [
+    [ "##61#",  t("#{codes}.disable_no_answer") ],
+    [ "##67#",  t("#{codes}.disable_busy") ],
+    [ "##62#",  t("#{codes}.disable_unreachable") ],
+    [ "##004#", t("#{codes}.disable_conditional") ],
+    [ "##21#",  t("#{codes}.disable_unconditional") ],
+    [ "##002#", t("#{codes}.disable_everything") ]
+  ] %>
+
+  <h4 style="margin-top: 1.25rem; color: var(--text);"><%= t("admin.settings.forwarding.check_title") %></h4>
+  <%= render "mmi_codes", rows: [
+    [ "*#61#",  t("#{codes}.check_no_answer") ],
+    [ "*#67#",  t("#{codes}.check_busy") ],
+    [ "*#62#",  t("#{codes}.check_unreachable") ],
+    [ "*#21#",  t("#{codes}.check_unconditional") ],
+    [ "*#002#", t("#{codes}.check_everything") ]
+  ] %>
+
+  <p style="margin-top: 1rem; padding: 0.75rem; background: rgba(99,102,241,0.08); border-left: 3px solid var(--primary); border-radius: 4px; font-size: 0.85rem;">
+    <%= t("admin.settings.forwarding.summary_html", enable: enable_all, check: "*#002#", disable: "##002#") %>
+  </p>
+</div>
+
+<%= form_tag admin_settings_path, method: :patch, class: "card" do %>
+  <% if @invalid_keys.present? %>
+    <div class="flash alert" role="alert">
+      <% @invalid_keys.each do |key| %>
+        <div id="settings_<%= key %>_error"><%= t("admin.settings.invalid_value", label: t("admin.settings.fields.#{key}"), expected: t("admin.settings.expected.#{key}")) %></div>
+      <% end %>
+      <div><%= t("admin.settings.not_saved") %></div>
+    </div>
+  <% end %>
+
+  <% @settings.each do |setting| %>
+    <% error_attributes = @invalid_keys&.include?(setting.key) ? { invalid: true, describedby: "settings_#{setting.key}_error" } : {} %>
+    <div class="form-group">
+      <%= label_tag "settings_#{setting.key}", t("admin.settings.fields.#{setting.key}") %>
+      <% if setting.key == "greeting_text" %>
+        <%= text_area_tag "settings[#{setting.key}]", setting.value, id: "settings_#{setting.key}", aria: error_attributes %>
+      <% else %>
+        <%= text_field_tag "settings[#{setting.key}]", setting.value, id: "settings_#{setting.key}", aria: error_attributes %>
+      <% end %>
+    </div>
+  <% end %>
+
+  <button type="submit" class="btn btn-primary"><%= t("admin.settings.save") %></button>
+<% end %>

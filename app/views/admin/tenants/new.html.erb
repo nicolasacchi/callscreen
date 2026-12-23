@@ -1,0 +1,4 @@
+<% content_for :title, t("admin.tenants.new") %>
+<h1><%= t("admin.tenants.new") %></h1>
+
+<%= render "form", form_url: admin_tenants_path, form_method: :post %>

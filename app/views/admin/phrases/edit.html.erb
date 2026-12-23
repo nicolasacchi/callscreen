@@ -1,0 +1,13 @@
+<% content_for :title, t(".title", label: @phrase.label) %>
+<h1><%= t(".title", label: @phrase.label) %></h1>
+
+<%= render "form" %>
+
+<hr style="border: 0; border-top: 1px solid var(--border); margin: 1.5rem 0;">
+
+<div class="actions">
+  <%= button_to t(".rerender"), rerender_admin_phrase_path(@phrase), method: :post, class: "btn btn-sm" %>
+  <%= button_to t("admin.actions.delete"), admin_phrase_path(@phrase), method: :delete,
+                class: "btn btn-danger btn-sm",
+                data: { turbo_confirm: t(".confirm_delete", label: @phrase.label) } %>
+</div>

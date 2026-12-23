@@ -1,0 +1,135 @@
+# Files in the config/locales directory are used for internationalization and
+# are automatically loaded by Rails. If you want to use locales other than
+# English, add the necessary files in this directory.
+#
+# To use the locales, use `I18n.t`:
+#
+#     I18n.t "hello"
+#
+# In views, this is aliased to just `t`:
+#
+#     <%= t("hello") %>
+#
+# To use a different locale, set it with `I18n.locale`:
+#
+#     I18n.locale = :es
+#
+# This would use the information in config/locales/es.yml.
+#
+# To learn more about the API, please read the Rails Internationalization guide
+# at https://guides.rubyonrails.org/i18n.html.
+#
+# Be aware that YAML interprets the following case-insensitive strings as
+# booleans: `true`, `false`, `on`, `off`, `yes`, `no`. Therefore, these strings
+# must be quoted to be interpreted as strings. For example:
+#
+#     en:
+#       "yes": yup
+#       enabled: "ON"
+
+en:
+  hello: "Hello world"
+  # Admin console — English mirror of it.yml (the primary locale).
+  admin:
+    nav:
+      dashboard: "Dashboard"
+      calls: "Calls"
+      recordings: "Recordings"
+      contacts: "Contacts"
+      phrases: "Phrases"
+      tags: "Tags"
+      rules: "Rules"
+      profile: "Profile"
+      costs: "Costs"
+      tenants: "Tenants"
+      settings: "Settings"
+      logout: "Logout"
+      logged_in_as: "Logged in as"
+      super_admin: "super-admin"
+    login:
+      title: "Log in"
+      email: "Email"
+      password: "Password"
+      remember_me: "Stay signed in"
+      submit: "Log in"
+    skip_to_content: "Skip to content"
+    dashboard:
+      getting_started: "Getting started"
+      no_calls_intro: "No calls screened yet. To go live:"
+      insights_title: "Screening insights (%{days} days)"
+      spam_rate: "Spam rate"
+      spam_calls: "Spam calls"
+      blocked_before_answer: "Blocked before answer"
+      llm_accuracy: "LLM accuracy (reviewed)"
+      top_spam_callers: "Top spam callers"
+      recent_calls: "Recent Calls"
+    calls:
+      empty: "No calls yet. Screened calls will appear here once your number starts forwarding to Telnyx."
+      empty_filtered: "No calls match this filter."
+    contacts:
+      empty_html: "No contacts yet. They’re created automatically as people call, or add one with “New Contact”."
+      empty_filtered: "No contacts match “%{q}”."
+
+  activerecord:
+    attributes:
+      tenant:
+        max_recording_seconds: "Max voicemail length"
+    errors:
+      or_connector: " or "
+      models:
+        tenant:
+          attributes:
+            base:
+              tod_hours_out_of_range: "time-of-day hours must be integers in 0..23"
+              tod_hours_out_of_order: "time-of-day hours must be in order: morning < afternoon < evening < night"
+              tod_hours_not_distinct: "time-of-day hours must be distinct"
+            password:
+              required_for_new_tenant: "is required for a new tenant"
+            slug:
+              invalid: "must be lowercase letters, digits, dot, hyphen, underscore"
+            mobile_number:
+              invalid: "must be E.164 (+digits)"
+              country_code_required: "must include the country code (e.g. +393331234567)"
+            dedicated_number:
+              invalid: "must be E.164 (+digits)"
+              country_code_required: "must include the country code (e.g. +393331234567)"
+            forward_back_number:
+              invalid: "must be E.164 (+digits)"
+              country_code_required: "must include the country code (e.g. +393331234567)"
+              prefix_not_allowed: "must start with %{prefixes}"
+            railsdav_username:
+              invalid: "letters, digits, dot, hyphen, underscore only"
+            voice_rotation_voices:
+              unknown_voices: "contains unknown or non-owned voices: %{voices}"
+            voice_clone_active:
+              consent_required: "requires consent before activation"
+              sample_required: "requires a voice sample to be uploaded"
+            greeting_variant:
+              unknown_phrase: "must reference an existing phrase"
+            greeting_tone:
+              unknown_tone: "must be one of %{tones}"
+            screening_speech_timeout:
+              invalid: "must be 'auto' or an integer between 1 and 60"
+            default_tenant:
+              already_taken: "another tenant is already the default"
+            time_zone:
+              unknown_time_zone: "is not a recognized time zone"
+            ntfy_url:
+              invalid: "must be a valid http(s) URL or 'disabled'"
+              not_public: "must resolve only to public addresses"
+        rule:
+          attributes:
+            value:
+              invalid_regex: "is not a valid regex: %{reason}"
+              regex_too_slow: "regex took too long to evaluate (possible ReDoS pattern)"
+            action:
+              keyword_must_block: "must be block for a keyword rule"
+        phrase:
+          attributes:
+            base:
+              text_missing: "phrase must have text in at least one language"
+            slug:
+              reserved_slug: "is reserved by the system catalog"
+              used_by_another_phrase: "is already used by another phrase"
+            kind:
+              system_kind_fixed: "system phrases cannot change kind"

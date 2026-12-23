@@ -1,0 +1,53 @@
+<% content_for :title, t("admin.nav.recordings") %>
+<h1><%= t("admin.nav.recordings") %><%= " — #{viewing_tenant.display_name}" if super_admin? && params[:tenant_id].present? %></h1>
+
+<% if super_admin? %>
+  <div class="toolbar">
+    <%= form_tag admin_recordings_path, method: :get, style: "display: flex; gap: 0.5rem; align-items: center;" do %>
+      <%# aria-label so the unlabelled select is announced; the submit button
+          is a no-JS / CSP-safe fallback for the onchange auto-submit (A11Y-3). %>
+      <select name="tenant_id" aria-label="<%= t("admin.recordings.tenant_filter_label") %>" onchange="this.form.submit()">
+        <option value=""><%= t("admin.recordings.my_recordings", name: current_tenant.display_name) %></option>
+        <% Tenant.order(:name).each do |tenant| %>
+          <option value="<%= tenant.id %>" <%= "selected" if params[:tenant_id].to_s == tenant.id.to_s %>>
+            <%= tenant.display_name %>
+          </option>
+        <% end %>
+      </select>
+      <button type="submit" class="btn btn-sm"><%= t("admin.actions.filter") %></button>
+    <% end %>
+  </div>
+<% end %>
+
+<% if @calls.empty? %>
+  <div class="empty-state"><%= t("admin.recordings.empty") %></div>
+<% else %>
+  <% @calls.each do |call| %>
+    <article class="card" style="padding: 1rem;">
+      <div style="display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: center; margin-bottom: 0.75rem; font-size: 0.875rem;">
+        <% if call.contact&.name.present? %>
+          <strong><%= link_to call.contact.name, admin_contact_path(call.contact) %></strong>
+          <%= phone_link(call.from_number) %>
+        <% elsif call.contact %>
+          <strong><%= link_to call.contact.phone, admin_contact_path(call.contact) %></strong>
+        <% else %>
+          <strong><%= phone_link(call.from_number) %></strong>
+        <% end %>
+        <time datetime="<%= call.created_at.iso8601 %>" style="color: var(--text-muted);"><%= admin_time(call.created_at) %></time>
+        <%= call_status_badge(call.status) %>
+        <% if call.duration_seconds.to_i.positive? %>
+          <span style="color: var(--text-muted);"><%= t("admin.calls.seconds", value: call.duration_seconds) %></span>
+        <% end %>
+        <%= link_to t("admin.recordings.detail"), admin_call_path(call), class: "btn btn-sm", style: "margin-left: auto;" %>
+      </div>
+      <audio controls preload="none" style="display: block; width: 100%;" aria-label="<%= t("admin.recordings.player_label", caller: call.contact_name, time: admin_time(call.created_at)) %>">
+        <source src="<%= recording_path(call.id) %>" type="audio/wav">
+      </audio>
+      <% if call.recording_local_path.blank? %>
+        <small style="display: block; margin-top: 0.25rem; color: var(--text-muted);"><%= t("admin.recordings.streamed") %></small>
+      <% end %>
+    </article>
+  <% end %>
+<% end %>
+
+<%= render "admin/shared/pagination" %>

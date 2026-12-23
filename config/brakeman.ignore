@@ -1,0 +1,69 @@
+{
+  "ignored_warnings": [
+    {
+      "warning_type": "File Access",
+      "warning_code": 16,
+      "fingerprint": "a0ca31d78a85b5d4b51a946e1df5aac3531f6ac5e65d71639946fddbc4272fcb",
+      "check_name": "SendFile",
+      "message": "Parameter value used in file name",
+      "file": "app/controllers/recordings_controller.rb",
+      "line": 28,
+      "link": "https://brakemanscanner.org/docs/warning_types/file_access/",
+      "code": "send_file(StoragePaths::RECORDINGS.join(\"#{(Call.all or current_tenant.calls).find(params[:id]).call_sid}.wav\"), :type => \"audio/wav\", :disposition => :inline)",
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "RecordingsController",
+        "method": "show"
+      },
+      "user_input": "Call.find(params[:id]).call_sid",
+      "confidence": "Weak",
+      "cwe_id": [22],
+      "note": "False positive. call_sid is validated by FILENAME_FORMAT regex (filename-safe chars + colon/equals for Telnyx base64url, no slash) before path construction in RecordingsController#show, and again at webhook entry in TelnyxController#verify_call_sid_format. Path is built from the static StoragePaths::RECORDINGS root + regex-validated call_sid + literal .wav suffix - no traversal possible. Reviewed 2026-04-30; fingerprint refreshed 2026-12-22 when the root moved to StoragePaths."
+    },
+    {
+      "warning_type": "File Access",
+      "warning_code": 16,
+      "fingerprint": "4f769fc27cc8743a68e69ac0ab412c92828858d47124afa5df0c0629ddf90aa8",
+      "check_name": "SendFile",
+      "message": "Parameter value used in file name",
+      "file": "app/controllers/greetings_controller.rb",
+      "line": 26,
+      "link": "https://brakemanscanner.org/docs/warning_types/file_access/",
+      "code": "send_file(GreetingsStorage.path_for(params[:slug].to_s, params[:voice].to_s, params[:tone].to_s), :type => \"audio/wav\", :disposition => :inline)",
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "GreetingsController",
+        "method": "show"
+      },
+      "user_input": "params[:tone].to_s",
+      "confidence": "Weak",
+      "cwe_id": [22],
+      "note": "False positive. params[:slug], params[:voice], params[:tone] are each validated before path construction in GreetingsController#show: (1) regex (lowercase a-z0-9_, max 40 chars, no slash); (2) Phrase.exists?(slug); (3) valid_voice_and_tone? — catalog voices via Setting::ALLOWED_VOICES, cloned _t<id> voices via a required GreetingSignature, tone via GreetingCatalog::TONE_SLUGS (base, allowing the _en suffix). GreetingsStorage.path_for additionally raises on any non-[a-z0-9_] component and confines to ROOT. No traversal possible. Reviewed 2026-05-30 (SEC-9 signed cloned-voice serving)."
+    },
+    {
+      "warning_type": "Mass Assignment",
+      "warning_code": 70,
+      "fingerprint": "a19757f9f346389db0e722912733f0090ab25cd78c772331812aaa44c15cc365",
+      "check_name": "PermitAttributes",
+      "message": "Potentially dangerous key allowed for mass assignment",
+      "file": "app/controllers/admin/tenants_controller.rb",
+      "line": 85,
+      "link": "https://brakemanscanner.org/docs/warning_types/mass_assignment/",
+      "code": "params.require(:tenant).permit(:name, :slug, :email, :mobile_number, :forward_back_number, :dedicated_number, :railsdav_username, :ntfy_url, :ntfy_priority, :greeting_variant, :greeting_voice, :greeting_tone, :greeting_language, :greeting_text, :spam_sensitivity, :max_recording_seconds, :screening_speech_timeout, :max_calls_per_caller_per_day, :auto_blacklist_threshold, :auto_blacklist_window_days, :spam_response_mode, :spam_troll_max_seconds, :auto_detect_language, :voice_clone_active, :voice_rotation_enabled, :admin, :active, ({ :voice_rotation_voices => ([]) }), :password, :password_confirmation)",
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "Admin::TenantsController",
+        "method": "tenant_params"
+      },
+      "user_input": ":admin",
+      "confidence": "High",
+      "cwe_id": [915],
+      "note": "Intentional. Admin::TenantsController is gated by `before_action :require_super_admin!`, so only an existing super-admin can mass-assign :admin or :active. The corresponding ProfilesController (used by all other tenants for self-edit) does NOT permit :admin. Reviewed 2026-05-09."
+    }
+  ],
+  "updated": "2026-05-09 14:21:00 +0000",
+  "brakeman_version": "8.0.4"
+}

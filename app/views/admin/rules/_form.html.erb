@@ -1,0 +1,44 @@
+<%= form_with model: [:admin, @rule], class: "card" do |f| %>
+  <% if @rule.errors.any? %>
+    <div class="flash alert" style="margin-bottom: 1rem;">
+      <% @rule.errors.full_messages.each do |msg| %>
+        <div><%= msg %></div>
+      <% end %>
+    </div>
+  <% end %>
+
+  <div class="form-group">
+    <%= f.label :rule_type, t(".type") %>
+    <%= f.select :rule_type, Rule.rule_types.keys.map { |v| [t("admin.rules.types.#{v}"), v] }, include_blank: t(".select_type") %>
+  </div>
+
+  <div class="form-group">
+    <%= f.label :value, t(".value") %>
+    <%= f.text_field :value, placeholder: t(".value_placeholder") %>
+  </div>
+
+  <div class="form-group">
+    <%= f.label :action, t(".action") %>
+    <%= f.select :action, Rule.actions.keys.map { |v| [t("admin.rules.rule_actions.#{v}"), v] } %>
+  </div>
+
+  <div class="form-group">
+    <%= f.label :priority, t(".priority") %>
+    <%= f.number_field :priority, value: @rule.priority || 0 %>
+  </div>
+
+  <div class="form-group">
+    <%= f.label :description, t(".description") %>
+    <%= f.text_field :description %>
+  </div>
+
+  <div class="form-group form-check">
+    <%= f.check_box :active %>
+    <%= f.label :active, t(".active") %>
+  </div>
+
+  <div class="actions">
+    <%= f.submit (@rule.persisted? ? t(".update") : t(".create")), class: "btn btn-primary" %>
+    <%= link_to t("admin.actions.cancel"), admin_rules_path, class: "btn" %>
+  </div>
+<% end %>

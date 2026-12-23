@@ -1,0 +1,17 @@
+en:
+  admin:
+    dashboard:
+      step_forward_html: "Forward your number to the Telnyx number %{number} (the dial-back number lives in %{profile})."
+      step_greeting_html: "Pick a greeting and voice in %{profile}."
+      step_ntfy_html: "Set your <strong>ntfy URL</strong> in %{profile} so screened calls reach your phone."
+      step_custom_html: "Optionally add custom %{phrases} and screening %{rules}."
+      today_total: "Today Total"
+      today_spam: "Today Spam"
+      today_legit: "Today Legit"
+      recorded: "Recorded"
+      all_calls: "All Calls"
+      whitelisted: "Whitelisted"
+      blacklisted: "Blacklisted"
+      chart_title: "Calls (30 days)"
+      chart_total: "Total"
+      ai_reason: "AI Reason"

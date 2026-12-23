@@ -1,0 +1,40 @@
+<% content_for :title, t("admin.nav.tenants") %>
+<h1><%= t("admin.nav.tenants") %></h1>
+
+<div class="toolbar">
+  <%= link_to t("admin.tenants.new"), new_admin_tenant_path, class: "btn btn-primary" %>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th><%= t("admin.columns.name") %></th>
+      <th><%= t("admin.tenants.columns.email") %></th>
+      <th><%= t("admin.tenants.columns.mobile") %></th>
+      <th><%= t("admin.tenants.columns.dedicated") %></th>
+      <th><%= t("admin.tenants.columns.railsdav") %></th>
+      <th><%= t("admin.tenants.columns.default") %></th>
+      <th><%= t("admin.tenants.columns.admin") %></th>
+      <th><%= t("admin.tenants.columns.active") %></th>
+      <th aria-label="<%= t("admin.columns.actions") %>"></th>
+    </tr>
+  </thead>
+  <tbody>
+    <% @tenants.each do |tenant| %>
+      <tr>
+        <td><%= tenant.display_name %></td>
+        <td><%= tenant.email %></td>
+        <td><%= phone_link(tenant.mobile_number) %></td>
+        <td><%= tenant.dedicated_number || "—" %></td>
+        <td><%= tenant.railsdav_username || "—" %></td>
+        <td><%= "✓" if tenant.default? %></td>
+        <td><%= "✓" if tenant.super_admin? %></td>
+        <td><%= "✓" if tenant.active %></td>
+        <td>
+          <%= link_to t("admin.tenants.view"), admin_tenant_path(tenant), class: "btn btn-sm" %>
+          <%= link_to t("admin.actions.edit"), edit_admin_tenant_path(tenant), class: "btn btn-sm" %>
+        </td>
+      </tr>
+    <% end %>
+  </tbody>
+</table>

@@ -1,0 +1,50 @@
+en:
+  admin:
+    rules:
+      types:
+        prefix: "Prefix"
+        keyword: "Keyword"
+        regex: "Regex"
+      type_values:
+        prefix: "prefix"
+        keyword: "keyword"
+        regex: "regex"
+      rule_actions:
+        allow: "Allow"
+        block: "Block"
+      rule_action_values:
+        allow: "allow"
+        block: "block"
+      index:
+        title: "Rules"
+        new: "New Rule"
+        empty: "No rules yet. A rule blocks or allows callers by number prefix or pattern, or blocks a call when its transcript contains a keyword. Start with “New Rule”."
+        type: "Type"
+        value: "Value"
+        action: "Action"
+        active: "Active"
+        priority: "Priority"
+        hits: "Hits"
+        description: "Description"
+        confirm_delete: "Delete this rule?"
+      new:
+        title: "New Rule"
+      edit:
+        title: "Edit Rule"
+      form:
+        type: "Type"
+        select_type: "Select type..."
+        value: "Value (phone prefix, keyword, or regex)"
+        value_placeholder: "+3902 or telemarketing or ^\\+39(02|06).*"
+        action: "Action"
+        priority: "Priority (higher = checked first)"
+        description: "Description"
+        active: "Active"
+        create: "Create Rule"
+        update: "Update Rule"
+      create:
+        done: "Rule created."
+      update:
+        done: "Rule updated."
+      destroy:
+        done: "Rule deleted."

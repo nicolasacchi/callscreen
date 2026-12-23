@@ -1,0 +1,76 @@
+it:
+  admin:
+    settings:
+      saved: "Impostazioni aggiornate."
+      save: "Salva impostazioni"
+      invalid_value: "Valore non valido per «%{label}»: inserisci %{expected}."
+      not_saved: "Nessuna modifica è stata salvata."
+      fields:
+        greeting_text: "Testo di saluto"
+        spam_sensitivity: "Soglia spam"
+        auto_delete_days: "Giorni di conservazione delle registrazioni"
+        auto_delete_transcripts_days: "Giorni di conservazione delle trascrizioni"
+        telnyx_phone_number: "Numero Telnyx"
+      expected:
+        greeting_text: "un testo da 1 a 500 caratteri"
+        spam_sensitivity: "un numero da 0 a 1, con il punto per i decimali (es. 0.5)"
+        auto_delete_days: "un numero intero da 1 a 3650"
+        auto_delete_transcripts_days: "un numero intero da 1 a 3650"
+        telnyx_phone_number: "un numero di telefono da 6 a 15 cifre, es. +390212345678"
+      phone:
+        title: "Collegamento telefonico"
+        telnyx_number: "Numero Telnyx"
+        telnyx_number_hint: "(il numero pubblico, quello che chiama chi ti cerca)"
+        forward_to: "Trasferisci a (il tuo cellulare)"
+        forward_to_hint_html: "(si imposta con <code>CALLSCREEN_FORWARD_NUMBER</code> nel file .env di traefik)"
+        not_set: "(non impostato)"
+      forwarding:
+        title: "Deviazione dall'operatore: codici MMI italiani"
+        intro_html: >-
+          Digita questi codici dal <strong>tuo cellulare</strong> (non da un altro telefono) per scegliere quando
+          deviare le chiamate al filtro. Sono codici standard GSM/3GPP e funzionano con TIM, Vodafone, WindTre, Iliad,
+          PosteMobile, ho. e Kena Mobile. Dopo ogni codice il cellulare emette un segnale e mostra una conferma.
+        conditional_title: "Consigliata: deviazione condizionata"
+        conditional_intro_html: >-
+          Il numero di chi chiama resta nel registro del cellulare. Prima squilla il tuo telefono; il filtro
+          interviene solo se non puoi rispondere. <strong>È la configurazione adatta a quasi tutti.</strong>
+        seconds_note_html: >-
+          I secondi (<code>5/10/15/20/25/30</code>) <strong>devono essere un multiplo di 5</strong>: ogni altro valore
+          viene arrotondato per difetto dall'operatore, senza avviso. Tienili almeno 5 secondi sopra l'attesa del
+          trasferimento (15 s), altrimenti le chiamate trasferite dai contatti fidati vengono deviate di nuovo al
+          numero Telnyx, in un ciclo continuo.
+        unconditional_title: "Deviazione incondizionata (tutto al filtro)"
+        unconditional_intro_html: >-
+          Ogni chiamata va subito al filtro e il cellulare non squilla mai. Utile se sei all'estero senza roaming,
+          in riunione tutto il giorno o vuoi silenziare tutto per un po'.
+          <strong style='color: var(--warning);'>⚠ Così il trasferimento dei contatti fidati non funziona</strong>:
+          la chiamata da Telnyx al cellulare viene deviata di nuovo a Telnyx, all'infinito. Usala solo quando
+          non ti serve ricevere nessuna chiamata.
+        disable_title: "Disattivare la deviazione"
+        check_title: "Verificare lo stato della deviazione"
+        summary_html: >-
+          <strong>Configurazione consigliata:</strong>
+          <code>%{enable}</code> attiva con un solo codice il filtro per mancata risposta (dopo 20 s), linea occupata
+          e telefono non raggiungibile. Verifica con <code>%{check}</code>. Per disattivare tutto usa
+          <code>%{disable}</code>.
+        codes:
+          no_answer_first: "devia dopo %{seconds}s di squilli (mancata risposta)"
+          no_answer: "devia dopo %{seconds}s di squilli"
+          no_answer_typical: "devia dopo %{seconds}s di squilli  ← tipico"
+          no_answer_max: "devia dopo %{seconds}s di squilli  ← massimo"
+          busy: "devia se la linea è occupata"
+          unreachable: "devia se il telefono è spento o senza segnale"
+          all_conditional: "tutti e tre insieme: mancata risposta (20s) + occupato + non raggiungibile"
+          all_conditional_note: "(consigliato: un solo codice per filtrare tutto)"
+          everything: "devia subito OGNI chiamata, il cellulare non squilla mai"
+          disable_no_answer: "disattiva la deviazione per mancata risposta"
+          disable_busy: "disattiva la deviazione su occupato"
+          disable_unreachable: "disattiva la deviazione se non raggiungibile"
+          disable_conditional: "disattiva le tre deviazioni condizionate (61 + 67 + 62)"
+          disable_unconditional: "disattiva la deviazione incondizionata"
+          disable_everything: "disattiva TUTTO (annulla ogni deviazione in un colpo solo)"
+          check_no_answer: "mostra numero e durata degli squilli per mancata risposta"
+          check_busy: "mostra il numero di deviazione su occupato"
+          check_unreachable: "mostra il numero di deviazione se non raggiungibile"
+          check_unconditional: "mostra il numero di deviazione incondizionata"
+          check_everything: "mostra TUTTE le deviazioni attive"

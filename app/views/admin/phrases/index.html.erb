@@ -1,0 +1,76 @@
+<% content_for :title, t(".title") %>
+<h1><%= t(".title") %></h1>
+
+<div class="toolbar">
+  <%= form_tag admin_phrases_path, method: :get, style: "display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;" do %>
+    <%= hidden_field_tag :tenant_id, params[:tenant_id], id: nil if params[:tenant_id].present? %>
+    <%= select_tag :tod, options_for_select(Phrase::TIMES_OF_DAY.map { |v| [ t("admin.phrases.times.#{v}"), v ] }, params[:tod]),
+                   include_blank: t(".all_times"), onchange: "this.form.submit()", aria: { label: t(".filter_time") } %>
+    <%= select_tag :dow, options_for_select(Phrase::DAYS_OF_WEEK.map { |v| [ t("admin.phrases.days.#{v}"), v ] }, params[:dow]),
+                   include_blank: t(".all_days"), onchange: "this.form.submit()", aria: { label: t(".filter_day") } %>
+    <%= select_tag :status, options_for_select(Phrase::RENDER_STATUSES.map { |v| [ t("admin.phrases.render_statuses.#{v}"), v ] }, params[:status]),
+                   include_blank: t(".all_statuses"), onchange: "this.form.submit()", aria: { label: t(".filter_status") } %>
+    <% if @tags.any? %>
+      <%= select_tag :tag_id, options_for_select(@tags.map { |tag| [ tag.name, tag.id.to_s ] }, params[:tag_id]),
+                     include_blank: t(".all_tags"), onchange: "this.form.submit()", aria: { label: t(".filter_tag") } %>
+    <% end %>
+    <button type="submit" class="btn btn-sm"><%= t("admin.actions.filter") %></button>
+  <% end %>
+  <%= link_to t(".new"), new_admin_phrase_path, class: "btn btn-primary btn-sm", style: "margin-left: auto;" %>
+</div>
+
+<% if @phrases.empty? %>
+  <div class="empty-state"><%= t(".empty") %></div>
+<% else %>
+<table>
+  <thead>
+    <tr>
+      <th><%= t(".slug") %></th>
+      <th><%= t(".label") %></th>
+      <th><%= t(".time_of_day") %></th>
+      <th><%= t(".day_of_week") %></th>
+      <th><%= t("admin.columns.status") %></th>
+      <th><%= t(".languages") %></th>
+      <th><%= t(".owner") %></th>
+      <th><%= t(".preview") %></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <% @phrases.each do |phrase| %>
+      <tr>
+        <td><%= link_to admin_phrase_path(phrase) do %><code><%= phrase.slug %></code><% end %></td>
+        <td><%= phrase.label %></td>
+        <td><%= t("admin.phrases.time_values.#{phrase.time_of_day}") %></td>
+        <td><%= t("admin.phrases.day_values.#{phrase.day_of_week}") %></td>
+        <td>
+          <% badge = { "rendered" => "legit", "failed" => "failed" }.fetch(phrase.render_status, "uncertain") %>
+          <span class="badge badge-<%= badge %>"><%= t("admin.phrases.render_status_values.#{phrase.render_status}") %></span>
+          <% if phrase.last_render_error.present? %>
+            <small style="display: block; color: var(--danger); white-space: normal;">⚠ <%= truncate(phrase.last_render_error, length: 80) %></small>
+          <% end %>
+        </td>
+        <td>
+          <%= "IT" if phrase.text_it.present? %>
+          <%= "EN" if phrase.text_en.present? %>
+        </td>
+        <td><%= if phrase.tenant_id.nil? then t(".shared") elsif phrase.tenant_id == current_tenant.id then t(".yours") else viewing_tenant.display_name end %></td>
+        <td>
+          <% if phrase.render_status == "rendered" && viewing_tenant.greeting_voice.present? %>
+            <audio controls preload="none" style="width: 100%; max-width: 14rem;">
+              <source src="<%= "/greetings/#{phrase.slug}/#{viewing_tenant.greeting_voice}/natural.wav" %>" type="audio/wav">
+            </audio>
+          <% end %>
+        </td>
+        <td>
+          <% if phrase.tenant_id == viewing_tenant.id %>
+            <%= link_to t("admin.actions.edit"), edit_admin_phrase_path(phrase), class: "btn btn-sm" %>
+          <% end %>
+        </td>
+      </tr>
+    <% end %>
+  </tbody>
+</table>
+<% end %>
+
+<%= render "admin/shared/pagination" %>

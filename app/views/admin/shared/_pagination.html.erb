@@ -1,0 +1,14 @@
+<%# Prev/Next keep every filter of the current page, tenant_id included. %>
+<% if @pagination && @pagination[:total_pages] > 1 %>
+  <%# Through params: — as plain options a visitor's ?script_name= or ?host= would steer url_for. %>
+  <% page_url = ->(page) { url_for(only_path: true, params: request.query_parameters.merge(page: page).to_h.symbolize_keys) } %>
+  <nav class="pagination" aria-label="<%= t("admin.pagination.label") %>">
+    <% if @pagination[:current_page] > 1 %>
+      <%= link_to t("admin.pagination.prev"), page_url.(@pagination[:current_page] - 1), class: "btn btn-sm", rel: "prev" %>
+    <% end %>
+    <span><%= t("admin.pagination.position", page: @pagination[:current_page], total: @pagination[:total_pages]) %></span>
+    <% if @pagination[:current_page] < @pagination[:total_pages] %>
+      <%= link_to t("admin.pagination.next"), page_url.(@pagination[:current_page] + 1), class: "btn btn-sm", rel: "next" %>
+    <% end %>
+  </nav>
+<% end %>

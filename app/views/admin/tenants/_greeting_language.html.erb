@@ -1,0 +1,8 @@
+<%# Callers are answered in Italian or English only (LanguageResolver). A tenant
+    that stored another code keeps it as an option, or the browser would select
+    the first one and the next save would change it. %>
+<% offered = %w[it-IT en-US] %>
+<% options = offered.map { |code| [ t("admin.tenants.greeting_languages.#{code}"), code ] } %>
+<% stored = @tenant.greeting_language_in_database.presence %>
+<% options << [ t("admin.tenants.greeting_languages.other", code: stored), stored ] if stored && offered.exclude?(stored) %>
+<%= f.select :greeting_language, options %>
