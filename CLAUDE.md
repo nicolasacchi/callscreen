@@ -332,8 +332,12 @@ the compose-host `.env` into the docker-compose `callscreen` service block.
   or a SIP address. An unknown cause rings.
 - `set_call_policy` rows in `AuditLog` are not only a trail: the latest one per
   contact tells `RailsdavPolicyJob` whether a retry is outdated, and while it
-  is marked `undelivered` (at most 6 h) the local copy overrules railsdav.
+  is marked `undelivered` (at most 6 h) that choice replaces railsdav's answer
+  (`RailsdavPolicyJob.outstanding_choice`, used by
+  `RailsdavContactsClient.lookup_for`).
   Don't delete or rename them.
+- Blocking a caller while the phone rings or a message is being taken ends the
+  call: `app/services/end_unscreened_call.rb`.
 - During voicemail `status` is `recording` from `voicemail_answering` on, while
   `flow_state` `recording` starts only at the beep. A voicemail that ends
   without a recording becomes `unknown`.
