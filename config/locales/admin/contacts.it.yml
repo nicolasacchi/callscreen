@@ -8,13 +8,9 @@ it:
       list_filter_label: "Filtra i contatti per lista"
       lists:
         all: "Tutti i contatti"
-        trusted: "Fidati"
+        trusted: "Da far passare"
         blocked: "Bloccati"
       empty_list: "Nessun contatto in questa lista."
-      whitelist: "Fidato"
-      blacklist: "Bloccato"
-      whitelisted: "Fidato"
-      blacklisted: "Bloccato"
       total_calls: "Chiamate totali"
       last_called: "Ultima chiamata"
       notes: "Note"
@@ -22,8 +18,6 @@ it:
       delete_confirm: "Eliminare questo contatto?"
       all_calls: "Tutte le chiamate"
       form:
-        whitelisted: "Fidato (squilla sempre)"
-        blacklisted: "Bloccato (rifiuta sempre)"
         language: "Lingua di chi chiama (prevale sul rilevamento automatico)"
         language_auto: "Automatica (dal numero)"
         language_it: "Italiano"

@@ -33,50 +33,151 @@ module Admin
       assert_equal "legit", call.reload.status
     end
 
-    test "block_number creates an audit log entry and blacklists" do
+    test "blocking from a call blocks the number, marks the call as spam and shares it when the user opted in" do
+      @tenant.update!(auto_report_spam_globally: true)
       call = calls(:screening)
-      assert_difference "AuditLog.count", 1 do
-        post block_number_admin_call_url(call)
-      end
-      log = AuditLog.recent.first
-      assert_equal "block_number", log.action
-      assert_not_nil log.metadata["contact_id"]
+      contacts(:unknown).update!(whitelisted: true)
 
-      contact = @tenant.contacts.find_by(phone: call.from_number)
+      assert_enqueued_with(job: ReportSpamGloballyJob, args: [ call.id ]) do
+        post call_policy_admin_call_url(call), params: { policy: "block" }
+      end
+      assert_redirected_to admin_call_path(call)
+      assert_equal "Done. When they call: Block.", flash[:notice]
+      assert_equal "spam", call.reload.status
+
+      contact = contacts(:unknown).reload
       assert contact.blacklisted
-      assert_not contact.whitelisted, "block must clear whitelist flag if it was set"
+      refute contact.whitelisted
+      # The classifier learns from entries whose subject is the call.
+      log = AuditLog.find_by!(action: "block_number", subject_type: "Call", subject_id: call.id)
+      assert_equal @tenant.id, log.actor_id
     end
 
-    test "a withheld caller cannot be trusted or blocked, since that would apply to every withheld caller" do
+    test "blocking from the page of a call that is ringing ends it" do
+      call = calls(:screening)
+      call.update!(flow_state: "transfer_dialing", status: :legit, call_control_id: "v3:live")
+      hangup = stub_request(:post, "https://api.telnyx.com/v2/calls/v3:live/actions/hangup").to_return(status: 200, body: "{}")
+      post call_policy_admin_call_url(call), params: { policy: "block" }
+      assert_requested hangup, times: 1
+      assert_equal %w[done spam], [ call.reload.flow_state, call.status ]
+    end
+
+    test "letting a caller through from a call trusts the number and leaves the call's status alone" do
+      call = calls(:screening)
+      contacts(:unknown).update!(blacklisted: true)
+
+      post call_policy_admin_call_url(call), params: { policy: "allow" }
+
+      contact = contacts(:unknown).reload
+      assert contact.whitelisted
+      refute contact.blacklisted
+      assert_equal "screening", call.reload.status
+      assert AuditLog.exists?(action: "whitelist_number", subject_type: "Call", subject_id: call.id)
+    end
+
+    test "a withheld caller gets no choices, since one would apply to every withheld caller" do
       call = @tenant.calls.create!(call_sid: "anon-list-1", from_number: "anonymous", status: :uncertain)
 
       assert_no_difference -> { @tenant.contacts.count } do
-        post whitelist_number_admin_call_url(call)
-        post block_number_admin_call_url(call)
+        post call_policy_admin_call_url(call), params: { policy: "block" }
       end
       assert_redirected_to admin_call_path(call)
-      assert_match(/cannot be trusted or blocked/, flash[:alert])
+      assert_match(/withheld or not valid/, flash[:alert])
+      assert_equal "uncertain", call.reload.status
 
       get admin_call_url(call)
-      assert_select "form[action=?]", whitelist_number_admin_call_path(call), count: 0
-      assert_select "form[action=?]", block_number_admin_call_path(call), count: 0
+      assert_response :success
+      assert_select "form[action=?]", call_policy_admin_call_path(call), count: 0
+      assert_select "form[action=?]", mark_spam_admin_call_path(call)
     end
 
-    test "whitelist_number marks contact trusted and creates audit log" do
+    test "an unknown choice changes nothing" do
       call = calls(:screening)
-      contact = @tenant.contacts.find_by(phone: call.from_number)
-      contact&.update!(blacklisted: true)  # ensure block flag clears
-
-      assert_difference "AuditLog.count", 1 do
-        post whitelist_number_admin_call_url(call)
+      assert_no_difference -> { AuditLog.count } do
+        post call_policy_admin_call_url(call), params: { policy: "destroy" }
+        post call_policy_admin_call_url(call), params: { policy: { a: "block" } }
+        post call_policy_admin_call_url(call)
       end
-      log = AuditLog.recent.first
-      assert_equal "whitelist_number", log.action
-      assert_equal call.id, log.subject_id
+      assert_equal "There is no such choice.", flash[:alert]
+      assert_equal "screening", call.reload.status
+    end
 
-      contact = @tenant.contacts.find_by(phone: call.from_number)
-      assert contact.whitelisted
-      assert_not contact.blacklisted, "whitelist must clear blacklist flag if it was set"
+    test "another tenant's call cannot be used to set a choice" do
+      foreign = tenants(:other).calls.create!(call_sid: "foreign-policy", from_number: "+393331111111", status: :completed)
+      post call_policy_admin_call_url(foreign), params: { policy: "block" }
+      assert_response :not_found
+      assert_equal "completed", foreign.reload.status
+      refute contacts(:other_unknown).reload.blacklisted
+      refute contacts(:unknown).reload.blacklisted
+    end
+
+    test "the call page shows a number blocked by hand even when the call has no contact" do
+      call = @tenant.calls.create!(call_sid: "orphan-blocked", from_number: contacts(:spammer).phone, status: :spam)
+      get admin_call_url(call)
+      assert_select "button[aria-pressed=true]", count: 1 do
+        assert_select "strong", "Block"
+      end
+    end
+
+    test "the call page reads the present choice from the address book" do
+      with_railsdav do
+        stub_request(:get, "http://railsdav.test:3000/api/contact_lookup").with(query: hash_including({})).to_return(
+          status: 200, headers: { "Content-Type" => "application/json" },
+          body: { match: true, name: "Mario Rossi", policy: "allow", policy_source: "group", policy_group: "Family",
+                  addressbook: "Contacts", contact_id: 5, via: "own", origin: nil,
+                  contact_url: "https://dav.example.com/contacts/5" }.to_json
+        )
+        get admin_call_url(calls(:legit_completed))
+      end
+      assert_response :success
+      assert_select "button[aria-pressed=true] strong", "Let through"
+      assert_select ".policy-source", /Family/
+      assert_select "a[href=?]", "https://dav.example.com/contacts/5", text: "Open in address book"
+    end
+
+    test "the call page still works when the address book does not answer" do
+      with_railsdav do
+        stub_request(:get, "http://railsdav.test:3000/api/contact_lookup").with(query: hash_including({})).to_timeout
+        get admin_call_url(calls(:spam_completed))
+      end
+      assert_response :success
+      assert_select "button[aria-pressed=true] strong", "Block"
+      assert_select ".policy-source", /not answering/
+    end
+
+    test "the call page explains why the call went the way it did, and says nothing for old calls" do
+      call = calls(:legit_completed)
+      get admin_call_url(call)
+      assert_select "h3", text: "Why it went this way", count: 0
+
+      call.update!(routing: { "disposition" => "voicemail", "basis" => "contact", "ring_skip" => "diverts_everything" })
+      get admin_call_url(call)
+      assert_select "h3", text: "Why it went this way"
+      assert_select "p", text: "The call went to voicemail because your phone diverts every call. “Let through” applies to this contact."
+    end
+
+    test "calls from before this version open in both languages" do
+      calls = [
+        { from_number: nil, status: :failed },
+        { from_number: "anonymous", status: :unknown },
+        { from_number: "4242", status: :initiated },
+        { status: :spam, ai_classification_source: "blacklist",
+          ai_classification: { "classification" => "spam", "confidence" => 1.0, "reason" => "x" } },
+        { status: :legit, external_lookup_meta: { "policy" => "allow", "addressbook" => "Contacts", "contact_id" => 3 } },
+        { status: :uncertain, spam_global: true, external_lookup_meta: { "spam_metadata" => nil } },
+        { status: :uncertain, external_lookup_meta: { "origin" => "caller", "name" => nil } },
+        { status: :completed, routing: {} }
+      ].each_with_index.map do |attributes, i|
+        @tenant.calls.create!(call_sid: "old-#{i}", from_number: "+393331234567", flow_state: "done", **attributes)
+      end
+
+      %w[it en].each do |locale|
+        @tenant.update!(admin_locale: locale)
+        calls.each do |call|
+          get admin_call_url(call)
+          assert_response :success, "#{call.call_sid} #{locale}"
+        end
+      end
     end
 
     test "search uses sanitize_sql_like (NEW M9)" do
@@ -211,9 +312,10 @@ module Admin
       other_tenant = tenants(:other)
       _foreign_contact = other_tenant.contacts.create!(phone: "+393881111111")
       call = calls(:screening)  # belongs to default tenant
-      post block_number_admin_call_url(call)
-      created_for_default = @tenant.contacts.find_by(phone: call.from_number)
-      assert created_for_default, "block_number must create the contact under current_tenant"
+      @tenant.contacts.where(phone: call.from_number).destroy_all
+      post call_policy_admin_call_url(call), params: { policy: "block" }
+      assert @tenant.contacts.find_by(phone: call.from_number)&.blacklisted
+      refute contacts(:other_unknown).reload.blacklisted
     end
 
     test "search finds a call by contact name or by either transcript, once" do
@@ -294,9 +396,21 @@ module Admin
       assert_equal "Chiamata segnata come legittima.", flash[:notice]
     end
 
-    test "trusting a number confirms in the console language" do
-      post whitelist_number_admin_call_url(calls(:screening))
-      assert_equal "Number +393331111111 added to trusted contacts.", flash[:notice]
+    test "a choice confirms in the console language" do
+      @tenant.update!(admin_locale: "it")
+      post call_policy_admin_call_url(calls(:screening)), params: { policy: "allow" }
+      assert_equal "Fatto. Quando chiama: Fallo passare.", flash[:notice]
+    end
+
+    private
+
+    def with_railsdav
+      previous = ENV.values_at("RAILSDAV_API_URL", "RAILSDAV_API_TOKEN")
+      ENV["RAILSDAV_API_URL"] = "http://railsdav.test:3000"
+      ENV["RAILSDAV_API_TOKEN"] = "tok"
+      yield
+    ensure
+      ENV["RAILSDAV_API_URL"], ENV["RAILSDAV_API_TOKEN"] = previous
     end
   end
 end

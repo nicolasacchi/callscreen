@@ -4,7 +4,6 @@
 # no separate voicemail prompt after screening.
 class ScreeningJob < ApplicationJob
   include RetryableTransport  # provides RETRYABLE (shared transient transport errors)
-  include NotifiableClaim     # atomic notified_at claim + release-on-failure
 
   queue_as :default
   discard_on ActiveRecord::RecordNotFound
@@ -28,33 +27,10 @@ class ScreeningJob < ApplicationJob
       # operator can still act on, rather than a dead :failed with no recourse
       # (P2-5). The operator listens via the authenticated recording playback.
       call.update!(status: :voicemail) unless call.status == "voicemail"
-      # Atomic claim (NotifiableClaim): no check-then-act race with a concurrent
-      # NotifyJob; a failed push releases the claim so a later attempt can
-      # re-alert instead of the alert being permanently lost.
-      push_notification_once(call) do
-        NtfyNotifier.notify(
-          title: "📨 Messaggio vocale da #{call.contact_name}",
-          message: "Da: #{call.from_number}\nTrascrizione non disponibile — ascolta la registrazione nell'app.",
-          priority: "high",
-          tags: [ "envelope_with_arrow" ],
-          url: call.tenant&.ntfy_url,
-          tenant_priority: call.tenant&.ntfy_priority,
-          call: call
-        )
-      end
     else
       call.update!(status: :failed)
-      push_notification_once(call) do
-        NtfyNotifier.notify(
-          title: "⚠️ Screening non riuscito",
-          message: "Impossibile classificare la chiamata da #{call.from_number} (#{error.class}).",
-          priority: "high",
-          tags: [ "warning" ],
-          url: call.tenant&.ntfy_url,
-          tenant_priority: call.tenant&.ntfy_priority
-        )
-      end
     end
+    NotifyJob.perform_later(call.id)
   end
 
   def perform(call_id)
@@ -99,7 +75,6 @@ class ScreeningJob < ApplicationJob
         "reason" => "Keyword rule: #{keyword_rule.value}"
       }
       finalize(call, status: :spam, ai_classification: classification, source: "keyword")
-      auto_blacklist_if_pattern_match(call)
       return
     end
 
@@ -117,15 +92,14 @@ class ScreeningJob < ApplicationJob
     when "spam"
       if result["confidence"].to_f >= sensitivity
         finalize(call, status: :spam, ai_classification: result, source: "llm")
-        auto_blacklist_if_pattern_match(call)
       else
         finalize(call, status: :uncertain, ai_classification: result, source: "llm")
       end
     when "legit"
       # NB: an AI-legit verdict is deliberately NOT propagated to railsdav as an
-      # allow contact. Central allow requires an explicit operator action (the
-      # ntfy Whitelist button → RailsdavAllowJob); auto-allowing on one smooth
-      # LLM verdict would be a cross-tenant trust-poisoning vector.
+      # allow contact. Central allow requires an explicit operator action
+      # (ContactPolicySetter); auto-allowing on one smooth LLM verdict would be
+      # a cross-tenant trust-poisoning vector.
       finalize(call, status: :legit, ai_classification: result, source: "llm")
     else
       finalize(call, status: :uncertain, ai_classification: result, source: "llm")
@@ -163,6 +137,8 @@ class ScreeningJob < ApplicationJob
       end
     end
     call.update!(attrs)
+    # Before the push, which tells the owner about the block.
+    auto_blacklist_if_pattern_match(call) if status == :spam
     NotifyJob.perform_later(call.id)
   end
 
@@ -210,11 +186,15 @@ class ScreeningJob < ApplicationJob
     return unless decision.blacklist?
 
     contact = call.contact
-    contact.update!(blacklisted: true)
+    ContactPolicySetter.call(tenant: call.tenant, phone: contact.phone, policy: "block", source: "auto_blacklist")
     AuditLog.record(
       action: "auto_blacklist", subject: contact, tenant: call.tenant,
       from: call.from_number, spam_count: decision.count,
       window_days: decision.window_days, threshold: decision.threshold
     )
+  rescue StandardError => e
+    # The verdict is saved: the owner must still hear of it as spam.
+    Rails.logger.error("auto-blacklist failed for call #{call.id}: #{e.class}: #{e.message}")
+    Sentry.capture_exception(e) if defined?(Sentry)
   end
 end

@@ -11,6 +11,9 @@ both languages × both tones into:
 After rendering, prints `RENDERED <tenant_id>` so the calling Ruby job
 can mark the tenant as rendered. Exits non-zero on failure.
 
+VoiceCloneRenderJob passes --out-dir to check the files before they go into
+use, and --only with a new --seed to render again those that did not pass.
+
 Usage (from the host, where Chatterbox is installed):
 
     bin/clone_render <tenant_id>
@@ -26,6 +29,7 @@ via the Rails DB (requires the Rails environment).
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 import sqlite3
@@ -37,7 +41,6 @@ GREETINGS_DIR = CALLSCREEN_ROOT / "storage" / "greetings"
 SAMPLES_DIR = CALLSCREEN_ROOT / "storage" / "voice_samples"
 # Resolve the SQLite path from RAILS_ENV (defaults to development) so the
 # script works under both dev and production containers without hardcoding.
-import os
 RAILS_ENV = os.environ.get("RAILS_ENV", "development")
 DB_PATH = CALLSCREEN_ROOT / "storage" / f"{RAILS_ENV}.sqlite3"
 # Backwards-compat alias kept so older callers don't break.
@@ -142,7 +145,8 @@ def load_phrases_from_db(tenant_id: int) -> dict[str, dict[str, str]]:
         conn.close()
 
 
-def render_all(tenant_id: int, sample_path: Path, dry_run: bool = False, from_db: bool = False) -> int:
+def render_all(tenant_id: int, sample_path: Path, dry_run: bool = False, from_db: bool = False,
+               out_dir: Path | None = None, only: set[str] | None = None, seed: int | None = None) -> int:
     if not sample_path.exists():
         print(f"FATAL: sample file not found: {sample_path}", file=sys.stderr)
         return 2
@@ -170,12 +174,14 @@ def render_all(tenant_id: int, sample_path: Path, dry_run: bool = False, from_db
     print(f"loading Chatterbox Multilingual on {device}…", file=sys.stderr)
     model = ChatterboxMultilingualTTS.from_pretrained(device=device)
     sr = model.sr
+    if seed is not None:
+        torch.manual_seed(seed)
 
     rendered = 0
     skipped = 0
-    total_files = sum(len(texts) * len(DEFAULT_TONES) for texts in catalog.values())
-    print(f"Rendering {len(catalog)} phrases × 2 langs × {len(DEFAULT_TONES)} tones "
-          f"= {total_files} files into storage/greetings/<slug>/{cloned_dir}/", file=sys.stderr)
+    total_files = len(only) if only else sum(len(texts) * len(DEFAULT_TONES) for texts in catalog.values())
+    destination = f"{out_dir}/<slug>/" if out_dir else f"storage/greetings/<slug>/{cloned_dir}/"
+    print(f"Rendering {total_files} files into {destination}", file=sys.stderr)
 
     for slug, texts in catalog.items():
         for lang, text in texts.items():
@@ -192,9 +198,12 @@ def render_all(tenant_id: int, sample_path: Path, dry_run: bool = False, from_db
                 # Actually: rendering both languages into same path would
                 # collide. Use suffix to distinguish.
                 tone_with_lang = tone if lang == "it" else f"{tone}_en"
-                out = GREETINGS_DIR / slug / cloned_dir / f"{tone_with_lang}.wav"
+                if only and f"{slug}/{tone_with_lang}" not in only:
+                    continue
+                folder = out_dir / slug if out_dir else GREETINGS_DIR / slug / cloned_dir
+                out = folder / f"{tone_with_lang}.wav"
                 if dry_run:
-                    print(f"  (dry) {out.relative_to(CALLSCREEN_ROOT)}", file=sys.stderr)
+                    print(f"  (dry) {out}", file=sys.stderr)
                     continue
                 out.parent.mkdir(parents=True, exist_ok=True)
                 try:
@@ -205,11 +214,15 @@ def render_all(tenant_id: int, sample_path: Path, dry_run: bool = False, from_db
                         cfg_weight=0.7,
                         language_id=LANG_ID[lang],
                     )
-                    ta.save(str(out), wav, sr)
-                    print(f"  ✓ {out.relative_to(CALLSCREEN_ROOT)} ({lang})", file=sys.stderr)
+                    # Renamed when complete: the file may be playing on a call,
+                    # and a killed render must not leave half of one.
+                    partial = out.with_suffix(".part.wav")
+                    ta.save(str(partial), wav, sr)
+                    os.replace(partial, out)
+                    print(f"  ✓ {out} ({lang})", file=sys.stderr)
                     rendered += 1
                 except Exception as e:
-                    print(f"  ✗ FAILED {out.relative_to(CALLSCREEN_ROOT)}: {e}", file=sys.stderr)
+                    print(f"  ✗ FAILED {out}: {e}", file=sys.stderr)
                     skipped += 1
 
     print(f"\nDone: {rendered} rendered, {skipped} failed", file=sys.stderr)
@@ -230,6 +243,13 @@ def main() -> int:
                         help="Read phrase set from the SQLite phrases table instead of "
                              "regex-parsing greeting_catalog.rb. Required once the rewrite "
                              "is live so user-authored phrases get rendered too.")
+    parser.add_argument("--out-dir", type=Path,
+                        help="Write <slug>/<tone>.wav here instead of storage/greetings")
+    parser.add_argument("--only",
+                        help="Comma-separated <slug>/<tone> list to render (default: all; "
+                             "English files have tone natural_en or slow_en)")
+    parser.add_argument("--seed", type=int,
+                        help="Torch random seed; another seed gives another take")
     args = parser.parse_args()
 
     sample = args.sample
@@ -241,7 +261,9 @@ def main() -> int:
             return 2
         sample = SAMPLES_DIR / sp
 
-    return render_all(args.tenant_id, sample, dry_run=args.dry_run, from_db=args.from_db)
+    only = {name.strip() for name in args.only.split(",") if name.strip()} if args.only else None
+    return render_all(args.tenant_id, sample, dry_run=args.dry_run, from_db=args.from_db,
+                      out_dir=args.out_dir, only=only, seed=args.seed)
 
 
 if __name__ == "__main__":

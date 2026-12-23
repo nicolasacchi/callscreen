@@ -5,12 +5,12 @@
 #
 #   { "name" => "History-Info",
 #     "value" => "<sip:+393990000001@telecomitalia.it;user=phone?Privacy=none>;index=1, " \
-#                "<sip:+390000000001@telecomitalia.it;user=phone;cause=408>;index=1.1" }
+#                "<sip:+390999000001@telecomitalia.it;user=phone;cause=408>;index=1.1" }
 #
 # The lowest-indexed URI carries the *original called number* (the user's
 # mobile). Subsequent entries are the redirect chain. The cause= parameter
-# on the last entry indicates the redirect reason (408 = no-answer,
-# 486 = busy, 408 again or 480 = unreachable).
+# on the last entry is the reason of the redirect (RFC 4458: 302 = every call
+# is diverted, 408 = no answer, 486 = busy, 503 = not reachable, …).
 class SipHeadersParser
   HEADER_NAME = "History-Info".freeze
   # Matches the user-part of <sip:USER@host;...>. Conservative: only digits,
@@ -32,9 +32,7 @@ class SipHeadersParser
     PhoneNumberNormalizer.normalize(match[1])
   end
 
-  # The `cause=NNN` parameter (RFC 7044 §6.4) lives on the LAST entry of
-  # the History-Info chain — the most recent redirect. Useful for
-  # distinguishing no-answer (408) vs busy (486) vs unreachable (480).
+  # The cause of the most recent redirect, or nil when the carrier gave none.
   def self.redirect_cause(sip_headers)
     return nil unless sip_headers.is_a?(Array)
 

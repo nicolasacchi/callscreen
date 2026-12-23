@@ -55,7 +55,7 @@ class CallControlClient
   # timeout_secs (optional, integer): "When no speech is detected for the
   # given amount of seconds, the recording will be stopped." Setting it
   # combines a silence-end-of-speech detector with the max_length hard cap.
-  # Omit to record up to max_length regardless of silence (voicemail-style).
+  # Omit to record up to max_length regardless of silence.
   def record_start(call_control_id, format: "wav", channels: "single", max_length: 120,
                    timeout_secs: nil, play_beep: true, trim: "trim-silence")
     body = {
@@ -69,11 +69,21 @@ class CallControlClient
     post(call_control_id, :record_start, body)
   end
 
-  # Forwards the call to a PSTN number. Timeout MUST stay below the carrier
-  # no-answer threshold (typical Italian: 20-25s) to avoid forwarding loops.
-  def transfer(call_control_id, to:, from: nil, timeout_secs: 15)
+  def record_stop(call_control_id)
+    post(call_control_id, :record_stop, {})
+  end
+
+  # Forwards the call to a PSTN number or SIP URI. Timeout MUST stay below the
+  # carrier no-answer threshold (typical Italian: 20-25s) to avoid forwarding
+  # loops.
+  #
+  # target_leg_client_state comes back (Base64) as client_state in every webhook
+  # of the leg this dials. When that leg ends unanswered, the original call is
+  # still active and takes further commands.
+  def transfer(call_control_id, to:, from: nil, timeout_secs: 15, target_leg_client_state: nil)
     body = { to: to, timeout_secs: timeout_secs }
     body[:from] = from if from
+    body[:target_leg_client_state] = Base64.strict_encode64(target_leg_client_state) if target_leg_client_state
     post(call_control_id, :transfer, body)
   end
 

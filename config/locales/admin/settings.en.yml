@@ -34,18 +34,20 @@ en:
         conditional_intro_html: >-
           Caller's number stays in the call log on your mobile. Your phone rings first; the screener kicks
           in only when you can't answer. <strong>This is the default setup for most users.</strong>
+          By the time a call gets here your phone has already rung, so saved contacts go straight to voicemail,
+          without questions. Your phone rings for them if they dial the Telnyx number directly, or if the forward
+          number is another phone or a SIP app.
         seconds_note_html: >-
           The seconds value (<code>5/10/15/20/25/30</code>) <strong>must be a multiple of 5</strong>. Anything else
-          is silently rounded down by the carrier. Keep it &gt; the screener Dial-back timeout (15s) by at least
-          5 seconds, otherwise legitimate dial-backs to whitelisted callers get re-forwarded back to the
-          Telnyx number — a loop.
+          is silently rounded down by the carrier. With 20 seconds or more you also have the full time to answer
+          calls let through by the screener, which ring for 15 seconds.
         unconditional_title: "Unconditional forwarding (everything to screener)"
         unconditional_intro_html: >-
           Every call goes to the screener immediately — your mobile never rings. Useful when you're abroad
           without roaming, in a meeting all day, or want to silence everything for a while.
-          <strong style='color: var(--warning);'>⚠ This breaks dial-back to whitelisted callers</strong> (the
-          Telnyx → mobile call gets forwarded straight back to Telnyx — infinite loop). Use only when you
-          don't need any incoming calls to actually reach you.
+          <strong style='color: var(--warning);'>⚠ Not even saved contacts ring this mobile</strong>: a call
+          that comes back is recognized and goes to voicemail, without looping. To let them ring, set another
+          phone or a SIP app as the forward number.
         disable_title: "Disable forwarding"
         check_title: "Check current forwarding state"
         summary_html: >-

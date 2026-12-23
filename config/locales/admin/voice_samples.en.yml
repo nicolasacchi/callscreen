@@ -35,9 +35,10 @@ en:
           deploys; current position: <code>%{position}</code>.
         rotation_voices: "Voices to include in the rotation:"
         rotation_voices_hint_html: >-
-          For each English caller (auto-detected), Italian voices in the rotation are
-          automatically swapped to their English counterpart (<code>if_sara→af_heart</code>,
-          <code>im_nicola→am_michael</code>) so the language always matches.
+          Callers hear only the voices in the list that speak their language (auto-detected).
+          If there are none, they hear the counterparts in their language
+          (for example <code>if_sara→af_heart</code>, <code>im_nicola→am_michael</code>).
+          Your cloned voice works for both languages.
       pool:
         title: "Default phrase pool"
         phrases: "Default-pool phrases (filtered by time-of-day at call time):"

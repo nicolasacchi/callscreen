@@ -70,8 +70,9 @@ class AbuseDefensesTest < ActionDispatch::IntegrationTest
         created_at: i.minutes.ago
       )
     end
-    @tenant.update!(forward_back_number: "+393990000001")
+    @tenant.update!(forward_back_number: "+393990000009")
     transfer_stub = stub_action(CCID, :transfer)
+    stub_request(:post, %r{\Ahttp://ntfy\.test/})
 
     post_event initiated_payload
 
@@ -88,7 +89,8 @@ class AbuseDefensesTest < ActionDispatch::IntegrationTest
         created_at: i.minutes.ago
       )
     end
-    @tenant.update!(forward_back_number: "+393990000001")
+    @tenant.update!(forward_back_number: "+393990000009")
+    stub_request(:post, %r{\Ahttp://ntfy\.test/})
 
     with_railsdav_env do
       stub_railsdav(CALLER_FROM, username: "default", policy: "allow", name: "Trusted", addressbook: "Family")

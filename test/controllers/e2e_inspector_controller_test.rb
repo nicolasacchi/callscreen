@@ -56,6 +56,17 @@ class E2eInspectorControllerTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "call JSON carries the routing decision as an object, and the diversion cause" do
+    ENV["SYNTHETIC_WEBHOOK_TOKEN"] = "syn-tok"
+    routing = { "disposition" => "ring", "basis" => "contact", "ring" => "no_answer" }
+    @tenant.calls.create!(call_sid: "e2e-routing", call_control_id: "e2e-routing", from_number: "+390000000001",
+                          status: :completed, routing: routing, redirect_cause: 408)
+    get e2e_call_url(call_control_id: "e2e-routing", synthetic_token: "syn-tok")
+    body = JSON.parse(@response.body)
+    assert_equal routing, body["routing"]
+    assert_equal 408, body["redirect_cause"]
+  end
+
   test "production fails closed (403) when token is set but E2E_TENANT_SLUG is not" do
     ENV["SYNTHETIC_WEBHOOK_TOKEN"] = "syn-tok"
     ENV.delete("E2E_TENANT_SLUG")

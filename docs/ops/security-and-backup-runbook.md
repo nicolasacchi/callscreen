@@ -120,6 +120,27 @@ and on the callscreen service:
         condition: service_healthy
 ```
 
+Keep the model in memory. By default the sidecar unloads it after five idle
+minutes, and the next call waits for the reload: 25 seconds on a quiet host,
+almost two minutes on a busy one, which is long enough to time out the
+transcription and delay the notification by several minutes. On a CPU, `int8`
+also transcribes faster and needs about 1.4 GB instead of 6.5:
+
+```yaml
+    environment:
+      - WHISPER__TTL=-1
+      - WHISPER__COMPUTE_TYPE=int8
+```
+
+The model still loads on the first transcription after a restart, so send one
+yourself. `PRELOAD_MODELS` does not help: this version registers the model
+without loading it.
+
+```
+docker exec callscreen ./bin/rails runner \
+  'puts WhisperClient.new(Dir["storage/greetings/*/*/*.wav"].first).transcribe'
+```
+
 Also pin the sidecar image by digest (not `:latest-cpu`) so a breaking upstream
 image change can't roll in silently:
 
@@ -147,31 +168,57 @@ Before, with the old version still running:
    has a `config:` error line when no webhook authentication is configured and
    when `OPENROUTER_API_KEY` is blank.
 4. Deploy railsdav first. callscreen posts finished calls to
-   `/api/call_events`; an older railsdav answers 404 and those calls are not
+   `/api/call_events` and choices about a number to
+   `/api/contacts/set_policy`; an older railsdav answers 404 and neither is
    sent again.
 5. With the new image and the current database, before starting the server:
    ```
    docker compose -f compose.yml run --rm --no-deps callscreen ./bin/rails callscreen:normalize_numbers
+   docker compose -f compose.yml run --rm --no-deps callscreen ./bin/rails callscreen:publish_local_choices
    ```
-   This is a dry run. It lists tenants that will not save (their profile form
-   is stuck until corrected), keyword rules with action "allow" (they have no
-   effect and the upgrade deactivates them), numbers in an old format,
-   collisions, and tenants whose default phrase pool was lost. Note the
-   `tenant_phrases` count for step 8.
+   These are dry runs. The first lists tenants that will not save (their profile
+   form is stuck until corrected), keyword rules with action "allow" (they have
+   no effect and the upgrade deactivates them), numbers in an old format,
+   collisions, and tenants whose default phrase pool was lost. Resolve the
+   collisions by hand and note the `tenant_phrases` count for step 8. The
+   second lists the numbers blocked or let through here that are saved in
+   railsdav without a choice of their own; it needs railsdav to answer.
 6. Add a fresh `db:backup` to the saved copies. The first cleanup at 03:00
    applies the retention rules to the whole history: it permanently deletes
    rejected calls older than the transcript retention, and contacts with no
    calls and no operator data.
+
+The switch, when nobody is on the line. Run these one at a time and go on only
+when the one before succeeded. No call is answered until the last:
+
+```
+docker compose -f compose.yml stop callscreen
+docker compose -f compose.yml run --rm --no-deps -e APPLY=1 callscreen ./bin/rails callscreen:normalize_numbers
+docker compose -f compose.yml run --rm --no-deps -e APPLY=1 callscreen ./bin/rails callscreen:publish_local_choices
+docker compose -f compose.yml up -d callscreen
+```
+
+- The old version has to be stopped first: it could not run the retries that
+  `publish_local_choices` may queue.
+- `publish_local_choices` skips numbers in an old format, so they are rewritten
+  before it.
+- Do not start the new version before the choices are sent. From then on
+  railsdav decides for the numbers saved there, and at a contact's next call
+  its answer replaces the local block or permission. If railsdav does not
+  answer, the command stops without changing anything: run it again. Without
+  railsdav it has nothing to send.
+- The migrations run at the start, `20261223000001` among them (call modes,
+  quiet hours, routing, two new call states).
 
 After:
 
 7. `/up` answers 503 until the `notifications` worker has registered. A
    separately configured worker container must consume that queue too, or no
    push is sent. It is one more process: check the container's memory limit.
-8. Run the dry run again: the `tenant_phrases` count must be unchanged. Resolve
-   the collisions by hand, then rewrite the remaining numbers with
+8. Run the first dry run again: the `tenant_phrases` count must be unchanged,
+   and only numbers left for you to correct by hand may still be listed:
    ```
-   docker exec -e APPLY=1 callscreen ./bin/rails callscreen:normalize_numbers
+   docker exec callscreen ./bin/rails callscreen:normalize_numbers
    ```
 9. If the dry run warned about an empty default phrase pool, restore it. An
    earlier version of migration `20260911000000` emptied the table, and callers
@@ -223,21 +270,38 @@ After:
     ```
     docker exec callscreen ./bin/rails runner 'p Phrase.where(tenant_id: nil).group(:render_status).count'
     ```
-12. Place one real call: check that the greeting says the call is recorded, then
-    the transfer, the recording and its playback.
+12. Place two real calls. From an unknown number: check that the greeting says
+    the call is recorded, then the push, the recording and its playback. From a
+    contact who is let through: the phone rings with a push, and when you do not
+    answer the caller reaches the voicemail. If the mobile diverted the call
+    itself, it goes straight to voicemail.
+13. Pushes sent by the old version still show its buttons. "Whitelist" no longer
+    exists and ntfy shows an error; make the choice on the call page instead.
+    The other two work until they expire, 48 hours after the push.
 
-To go back, revert with the new image only the migrations this upgrade applied,
-before starting the old one:
+To go back, stop the new version when nobody is on the line, then revert with
+the new image only the migrations this upgrade applied, before starting the old
+one:
 
 - `20260911000000` was `up` in step 2:
-  `./bin/rails db:rollback:primary STEP=3`. Never revert that migration here:
+  `./bin/rails db:rollback:primary STEP=4`. Never revert that migration here:
   the old image would run its own version again, which empties the default
   phrase pools.
-- It was not: `./bin/rails db:rollback:primary STEP=4`. The two dropped
+- It was not: `./bin/rails db:rollback:primary STEP=5`. The two dropped
   `phrase_rotation_*` columns come back empty.
 
-In both cases the deactivated rules stay inactive, and the greetings go back to
-the text that does not say the call is recorded.
+In both cases:
+
+- The deactivated rules stay inactive, and the greetings go back to the text
+  that does not say the call is recorded.
+- Calls in the states `voicemail_answering` and `voicemail_prompt_playing`,
+  which the old version does not know, are set to `done`. Nothing hangs them
+  up, records them or sends a push about them, and they keep the status
+  `recording`: that is why nobody should be on the line.
+- Call modes, quiet hours and the reasons shown on the call page are deleted.
+- The old version knows no "voicemail" choice and screens those contacts. It
+  does not save a profile whose forward number is a SIP address: enter a phone
+  number first.
 
 ## Pin the Python TTS supply chain (SUP-1 / SUP-2 / P2-10)
 

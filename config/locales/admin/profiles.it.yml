@@ -17,6 +17,7 @@ it:
         greeting: "Saluto"
         language: "Lingua"
         schedule: "Orari"
+        quiet: "Quando non disturbare"
         tuning: "Regolazione del filtro"
         abuse: "Protezione dagli abusi"
         abuse_limits: "Limiti contro gli abusi"
@@ -40,6 +41,7 @@ it:
         time_zone: "Fuso orario"
         slots: "Fasce orarie"
         slots_value: "mattina %{morning}:00 · pomeriggio %{afternoon}:00 · sera %{evening}:00 · notte %{night}:00"
+        quiet_value: "dalle %{from}:00 alle %{to}:00"
         max_calls: "Massimo di chiamate per numero ogni 15 min"
         blacklist_threshold: "Soglia di blocco automatico"
         blacklist_window: "Periodo per il blocco automatico"
@@ -49,8 +51,11 @@ it:
         mobile: "Cellulare (E.164, es. +393990000001)"
         mobile_hint: "Deve essere il cellulare da cui devii le chiamate: serve a riconoscerti sulle chiamate in arrivo tramite SIP History-Info."
         mobile_admin_only: "Solo un amministratore può cambiarlo."
-        forward_back: "Numero di trasferimento (E.164)"
-        forward_back_hint: "Il numero a cui vengono passate le chiamate dei contatti fidati. Se è vuoto si usa il tuo cellulare."
+        forward_back: "Numero di trasferimento o indirizzo SIP"
+        forward_back_hint: >-
+          Il telefono che squilla quando chiama un contatto che fai passare. Se è vuoto si usa il tuo cellulare.
+          Con un secondo telefono o un'app SIP (per esempio Linphone con un account SIP Telnyx, indirizzo
+          sip:nome@sip.telnyx.com) i contatti salvati ti fanno squillare anche quando il cellulare devia ogni chiamata.
         admin_locale: "Lingua della console / Console language"
         admin_locale_hint: "La lingua di questa console, non quella del saluto a chi chiama."
         greeting_voice: "Voce del saluto (italiano)"
@@ -75,6 +80,12 @@ it:
           Le frasi legate a una fascia oraria si sentono solo in quella fascia. Le ore devono essere
           diverse e in ordine: mattina < pomeriggio < sera < notte. La notte
           prosegue dopo mezzanotte (con inizio alle 22, le 02:00 sono ancora notte).
+        quiet_from: "Dalle (ora, 0–23)"
+        quiet_to: "Alle (ora, 0–23)"
+        quiet_hint: >-
+          Ogni giorno, in queste ore, i contatti che di solito fanno squillare il telefono vanno in segreteria.
+          Quelli che hai scelto di far passare sempre squillano comunque. Puoi superare la mezzanotte (per esempio
+          dalle 22 alle 7). Lascia vuoti entrambi i campi per non usarlo.
         spam_sensitivity: "Soglia spam (0.0–1.0; più alta = meno chiamate segnate come spam)"
         speech_timeout: "Silenzio massimo (secondi, oppure 'auto')"
         max_recording: "Durata massima della segreteria (secondi)"
@@ -85,6 +96,6 @@ it:
         report_spam_hint: >-
           Se attivo, quando segni o blocchi un numero come spam, all'archivio spam condiviso vengono inviati il numero
           e il tuo nome utente railsdav, niente di ciò che è stato detto nella chiamata. Aiuta gli altri tenant.
-          Disattivato in partenza. Il pulsante «Report globally» delle notifiche è a parte: funziona anche con questa
+          Disattivato in partenza. Il pulsante «Segnala a tutti» delle notifiche è a parte: funziona anche con questa
           opzione spenta e invia anche una frase che riassume la chiamata, visibile agli altri tenant.
         ntfy_url: "URL ntfy (facoltativo)"

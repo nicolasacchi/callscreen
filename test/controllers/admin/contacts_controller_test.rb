@@ -133,26 +133,108 @@ module Admin
       assert_equal "Met at conference", @contact.notes
     end
 
-    test "update keeps a contact on one list at most" do
-      patch admin_contact_url(@contact), params: {
-        contact: { whitelisted: "1", blacklisted: "0" }
-      }
-      assert_redirected_to admin_contact_path(@contact)
-      assert @contact.reload.whitelisted
-      refute @contact.blacklisted
+    test "editing a contact leaves the choice about its calls alone" do
+      patch admin_contact_url(contacts(:vip)), params: { contact: { name: "Doctor", whitelisted: "0", blacklisted: "1" } }
+      assert contacts(:vip).reload.whitelisted
+      refute contacts(:vip).blacklisted
+    end
 
-      # The form posts both checkboxes; the one just ticked wins.
-      patch admin_contact_url(@contact), params: {
-        contact: { whitelisted: "1", blacklisted: "1" }
-      }
-      refute @contact.reload.whitelisted
-      assert @contact.blacklisted
+    test "each choice replaces the one before" do
+      { "allow" => [ true, false ], "block" => [ false, true ], "screen" => [ false, false ] }.each do |policy, flags|
+        post call_policy_admin_contact_url(@contact), params: { policy: policy }
+        assert_redirected_to admin_contact_path(@contact)
+        assert_equal flags, [ @contact.reload.whitelisted, @contact.blacklisted ]
+      end
+    end
 
-      patch admin_contact_url(@contact), params: {
-        contact: { whitelisted: "0", blacklisted: "0" }
-      }
-      refute @contact.reload.whitelisted
-      refute @contact.blacklisted
+    test "the choice of another tenant's contact cannot be changed" do
+      foreign = contacts(:other_unknown)
+      post call_policy_admin_contact_url(foreign), params: { policy: "block" }
+      assert_response :not_found
+      refute foreign.reload.blacklisted
+    end
+
+    test "a choice the address book did not take says so and is retried" do
+      with_railsdav do
+        stub_request(:post, "http://railsdav.test:3000/api/contacts/set_policy").to_timeout
+        assert_enqueued_jobs 1, only: RailsdavPolicyJob do
+          post call_policy_admin_contact_url(@contact), params: { policy: "voicemail" }
+        end
+      end
+      assert_match(/Voicemail.*not answering/, flash[:notice])
+    end
+
+    test "a saved contact offers all five choices, the present one marked" do
+      with_railsdav do
+        stub_lookup(match: true, name: "Mario Rossi", policy: "voicemail", policy_source: "contact", policy_group: nil,
+                    addressbook: "Contacts", contact_id: 5, via: "own", origin: nil,
+                    contact_url: "https://dav.example.com/contacts/5")
+        get admin_contact_url(@contact)
+      end
+      assert_response :success
+      assert_select "form[action=?] button", call_policy_admin_contact_path(@contact), count: 5
+      assert_select "button[aria-pressed=true]", count: 1
+      assert_select "button[aria-pressed=true] strong", "Voicemail"
+      assert_select "a[href=?]", "https://dav.example.com/contacts/5"
+    end
+
+    test "a number the address book does not know has nothing to inherit" do
+      with_railsdav do
+        stub_lookup(match: false, spam_global: false)
+        get admin_contact_url(@contact)
+      end
+      assert_select ".policy-choices button", count: 4
+      assert_select "input[name=policy][value=inherit]", count: 0
+      assert_select "button[aria-pressed=true] strong", "Screen"
+    end
+
+    test "the page works when the address book does not answer" do
+      with_railsdav do
+        stub_request(:get, "http://railsdav.test:3000/api/contact_lookup").with(query: hash_including({})).to_timeout
+        get admin_contact_url(contacts(:vip))
+      end
+      assert_response :success
+      assert_select "button[aria-pressed=true] strong", "Let through"
+      assert_select ".policy-source", /not answering/
+    end
+
+    test "the shared contact of withheld callers offers no choices" do
+      get admin_contact_url(@tenant.contacts.create!(phone: "anonymous"))
+      assert_response :success
+      assert_select ".policy-choices", count: 0
+      assert_select ".policy-source", /withheld/
+    end
+
+    test "an old block on withheld callers can be removed from the page" do
+      contact = @tenant.contacts.create!(phone: "anonymous", blacklisted: true)
+      get admin_contact_url(contact)
+      assert_select ".policy-choices", count: 0
+      assert_select "form[action=?]", call_policy_admin_contact_path(contact), count: 1 do
+        assert_select "button", "Remove the block"
+        assert_select "input[name=policy][value=screen]"
+      end
+
+      post call_policy_admin_contact_url(contact), params: { policy: "screen" }
+      refute contact.reload.blacklisted
+      get admin_contact_url(contact)
+      assert_select "form[action=?]", call_policy_admin_contact_path(contact), count: 0
+    end
+
+    test "the choices stay folded behind a line with the present one" do
+      get admin_contact_url(contacts(:spammer))
+      assert_select "details.policy:not([open]) > summary" do
+        assert_select "h3", "When they call"
+        assert_select "strong", "Block"
+        assert_select ".policy-source", "Chosen for this number, saved only here."
+      end
+      assert_select "details.policy .policy-choices button"
+    end
+
+    test "the list shows each contact's choice" do
+      get admin_contacts_url(list: "trusted")
+      assert_select "tbody .badge", "Let through"
+      get admin_contacts_url(list: "blocked")
+      assert_select "tbody .badge", "Block"
     end
 
     test "update rejects an unsupported language" do
@@ -268,6 +350,22 @@ module Admin
       assert_select ".flash.alert", text: /Telefono non può essere vuoto/
       patch admin_contact_url(@contact), params: { contact: { notes: "x" } }
       assert_equal "Contatto aggiornato.", flash[:notice]
+    end
+
+    private
+
+    def with_railsdav
+      previous = ENV.values_at("RAILSDAV_API_URL", "RAILSDAV_API_TOKEN")
+      ENV["RAILSDAV_API_URL"] = "http://railsdav.test:3000"
+      ENV["RAILSDAV_API_TOKEN"] = "tok"
+      yield
+    ensure
+      ENV["RAILSDAV_API_URL"], ENV["RAILSDAV_API_TOKEN"] = previous
+    end
+
+    def stub_lookup(body)
+      stub_request(:get, "http://railsdav.test:3000/api/contact_lookup").with(query: hash_including({}))
+        .to_return(status: 200, body: body.to_json, headers: { "Content-Type" => "application/json" })
     end
   end
 end

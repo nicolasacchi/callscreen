@@ -15,17 +15,17 @@ class Call < ApplicationRecord
     voicemail: 9       # recording captured but transcription unavailable (P2-5 graceful degradation)
   }
 
-  # Leg-lifecycle states actually assigned by the Voice API dispatcher. The
-  # pre-Phase-4 TeXML states (processing, greeting_playing, awaiting_speech,
-  # classifying, clarification_*, voicemail_prompt_playing) were dead — never
-  # assigned anywhere — and were pruned (ARCH-2/CQ-1).
-  # NB: "recording" here is the FSM state for the legacy whitelisted-voicemail
-  # path; it's distinct from the `status` enum value of the same name.
+  # Leg-lifecycle states assigned by the Voice API dispatcher (the flows are
+  # described at the top of TelnyxController).
+  # NB: "recording" here means a voicemail message is being recorded; the
+  # `status` of the same name covers the whole voicemail flow.
   FLOW_STATES = %w[
     initiated
     answered
     screening_prompt_playing
     screening_recording
+    voicemail_answering
+    voicemail_prompt_playing
     recording
     transfer_dialing
     bridged
@@ -40,6 +40,11 @@ class Call < ApplicationRecord
   # (policy / addressbook / contact_id / spam_metadata). Lets the admin view and
   # ntfy push show the central reputation without a second lookup.
   serialize :external_lookup_meta, coder: JSON
+  # What was decided at call.initiated and why: "disposition"
+  # (ring/voicemail/screen/spam), "basis", "group", "mode", "ring_skip" (why the
+  # phone was not rung), "ring" (ringing/answered/no_answer) and "ring_push"
+  # ("failed" when the push that says who is calling did not go out).
+  serialize :routing, coder: JSON
 
   validates :flow_state, inclusion: { in: FLOW_STATES }
 
@@ -83,6 +88,26 @@ class Call < ApplicationRecord
   def external_origin        = external_lookup_meta&.dig("origin")
   def external_family_member = external_lookup_meta&.dig("family_member")
   def external_name          = external_lookup_meta&.dig("name")
+  def external_contact_url   = external_lookup_meta&.dig("contact_url")
+  def external_policy_source = external_lookup_meta&.dig("policy_source")
+  def external_policy_group  = external_lookup_meta&.dig("policy_group")
+
+  # In the operator's own address book, and not captured there by railsdav from
+  # an unknown caller. Same rule as RailsdavContactsClient::Result#saved?.
+  def saved_contact?
+    external_contact_id.present? && external_via != "family" && external_origin != "caller"
+  end
+
+  # --- routing accessors ---
+  def routing_disposition = routing&.dig("disposition")
+  def routing_basis       = routing&.dig("basis")
+  def ring_skip           = routing&.dig("ring_skip")
+  def ring_result         = routing&.dig("ring")
+  def ring_push_failed?   = routing&.dig("ring_push") == "failed"
+
+  # A result means the phone was rung, also when the transfer command had looked
+  # refused and the call was already on its way to voicemail.
+  def routing_with_ring(result) = (routing || {}).merge("disposition" => "ring", "ring" => result)
 
   # The number is known only through a family member: either matched in their
   # book, or already copied from it into the operator's own (origin "family").
@@ -100,10 +125,6 @@ class Call < ApplicationRecord
   def recording_expired?
     recording_local_path.blank? && created_at < Setting.recording_retention.ago
   end
-
-  # Set around a status write whose railsdav report the caller enqueues itself
-  # (see TelnyxController#apply_decision).
-  attr_accessor :skip_call_event
 
   # What the caller said about themselves, as extracted by the classifier.
   # Untrusted: a claim, never an identity.
@@ -153,7 +174,6 @@ class Call < ApplicationRecord
   # Best-effort: an after_commit that raises would surface in whoever wrote the
   # status (webhook dispatcher, ScreeningJob) after the write already committed.
   def report_call_event
-    return if skip_call_event
     RailsdavCallEventJob.maybe_enqueue(self, was: saved_change_to_status&.first)
   rescue StandardError => e
     Rails.logger.warn("Call #{id}: railsdav call-event enqueue failed: #{e.class}: #{e.message}")

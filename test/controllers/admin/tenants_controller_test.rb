@@ -88,6 +88,13 @@ module Admin
       assert_equal "warm", @other.greeting_variant
     end
 
+    test "a SIP address to forward to is accepted and shown" do
+      patch admin_tenant_url(@other), params: { tenant: { forward_back_number: "sip:name@sip.example.com" } }
+      assert_redirected_to admin_tenant_path(@other)
+      follow_redirect!
+      assert_select "dd", "sip:name@sip.example.com"
+    end
+
     test "destroy refuses on the default tenant" do
       assert_no_difference -> { Tenant.count } do
         delete admin_tenant_url(@admin)

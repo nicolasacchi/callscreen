@@ -1,0 +1,25 @@
+en:
+  admin:
+    call_modes:
+      title: "Right now"
+      updated: "Done, it applies from now."
+      active: "Active now"
+      hint: "Callers who get through ring your phone. If it cannot ring or you do not answer, they can leave a message."
+      now:
+        normal: "%{until}, people you don't know talk to the assistant and contacts you let through are not questioned."
+        open: "%{until}, people you don't know get through too, without questions; anyone you blocked stays blocked."
+        quiet: "%{until}, only contacts you chose to always let through get through: everyone else leaves a message or talks to the assistant."
+      until:
+        today: "Until %{time}"
+        tomorrow: "Until tomorrow at %{time}"
+        changed: "Until you change it"
+      modes:
+        normal: "Normal screening"
+        open: "I'm expecting a call"
+        quiet: "Do not disturb"
+      choices:
+        normal: "Use normal screening"
+        "1h": "For 1 hour"
+        "4h": "For 4 hours"
+        morning: "Until tomorrow morning (%{time})"
+        always: "Until I change it"

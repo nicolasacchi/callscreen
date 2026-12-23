@@ -1,6 +1,5 @@
-# The single claim discipline for every job that pushes an ntfy notification
-# for a Call (NotifyJob, ScreeningJob.report_terminal_failure,
-# TranscribeRecordingJob): atomically claim `notified_at` BEFORE pushing —
+# The claim discipline of the push about a finished Call (NotifyJob, which every
+# other job goes through): atomically claim `notified_at` BEFORE pushing —
 # an UPDATE guarded by WHERE notified_at IS NULL, so exactly one concurrent
 # claimant wins and a call can't be pushed twice — and RELEASE the claim when
 # NtfyNotifier reports the push failed, so a retry can re-attempt instead of
@@ -28,9 +27,7 @@ module NotifiableClaim
     # Claim + push in one step: yields only when the claim was won, releases
     # the claim when the block reports failure (NtfyNotifier.notify == false).
     # Returns true when the push went out or another claimant owns the call
-    # (nothing to do); false when the push failed — the caller then decides
-    # whether to raise for a retry (NotifyJob) or just leave the claim
-    # released (terminal-failure handlers, which are already the last stop).
+    # (nothing to do); false when the push failed and should be retried.
     def push_notification_once(call)
       return true unless claim_notification!(call)
       return true if yield

@@ -90,7 +90,7 @@ module Admin
       patch admin_settings_url, params: { settings: { "telnyx_phone_number" => "not-a-number" } }
       assert_response :unprocessable_content
       assert_select ".flash.alert", text: /Invalid value for Telnyx phone number/
-      assert_equal "+390000000001", Setting.get("telnyx_phone_number")
+      assert_equal "+390999000001", Setting.get("telnyx_phone_number")
     end
 
     test "one invalid value saves nothing and keeps everything that was typed on the page" do

@@ -56,6 +56,7 @@ it:
         rendering: "in generazione"
         rendered: "pronto"
         failed: "non riuscito"
+      voice_warning: "Riascoltala: la voce potrebbe aver aggiunto parole o averne saltate."
       index:
         title: "Frasi"
         new: "+ Nuova frase"

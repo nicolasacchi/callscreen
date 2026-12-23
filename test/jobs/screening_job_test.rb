@@ -1,6 +1,9 @@
 require "test_helper"
+require_relative "../support/ntfy_push_helper"
 
 class ScreeningJobTest < ActiveJob::TestCase
+  include NtfyPushHelper
+
   CCID = "v3:screening-job-test-1"
   CALLER_FROM = "+393335554321"
 
@@ -190,6 +193,51 @@ class ScreeningJobTest < ActiveJob::TestCase
     assert_equal 3, log.metadata["spam_count"]
   end
 
+  test "auto-blacklist: the push about the third call already says that the number is blocked" do
+    2.times do |i|
+      @tenant.calls.create!(
+        call_sid: "abl-push-#{i}", call_control_id: "abl-push-#{i}",
+        from_number: CALLER_FROM, contact: @contact, status: :spam,
+        created_at: (i + 1).days.ago
+      )
+    end
+    stub_whisper("Special offer!")
+    stub_moonshot("spam", 0.99, "Robocall")
+    pushes = capture_pushes
+
+    # Performs each job the moment it is enqueued, the worst case for the order.
+    perform_enqueued_jobs(only: NotifyJob) { ScreeningJob.new.perform(@call.id) }
+
+    assert_includes push_lines(pushes.sole),
+                    "🚫 Too many spam calls: this number is now blocked. If that is a mistake, tap “Not spam”."
+    assert_equal [ "Not spam", "Report to everyone" ], button_labels(pushes.sole)
+  end
+
+  test "auto-blacklist: the block reaches the address book" do
+    previous = ENV.values_at("RAILSDAV_API_URL", "RAILSDAV_API_TOKEN")
+    ENV["RAILSDAV_API_URL"] = "http://railsdav.test:3000"
+    ENV["RAILSDAV_API_TOKEN"] = "tok"
+    set_policy = stub_request(:post, "http://railsdav.test:3000/api/contacts/set_policy")
+      .with(body: hash_including("phone" => CALLER_FROM, "policy" => "block"))
+      .to_return(status: 200, body: "{}")
+    2.times do |i|
+      @tenant.calls.create!(
+        call_sid: "abl-dav-#{i}", call_control_id: "abl-dav-#{i}",
+        from_number: CALLER_FROM, contact: @contact, status: :spam,
+        created_at: (i + 1).days.ago
+      )
+    end
+    stub_whisper("Special offer!")
+    stub_moonshot("spam", 0.99, "Robocall")
+
+    ScreeningJob.new.perform(@call.id)
+
+    assert_requested set_policy, times: 1
+    assert @contact.reload.blacklisted
+  ensure
+    ENV["RAILSDAV_API_URL"], ENV["RAILSDAV_API_TOKEN"] = previous
+  end
+
   test "auto-blacklist: does not fire below threshold" do
     @tenant.calls.create!(
       call_sid: "abl-only-prev", call_control_id: "abl-only-prev",
@@ -203,6 +251,23 @@ class ScreeningJobTest < ActiveJob::TestCase
       ScreeningJob.new.perform(@call.id)
     end
     refute @contact.reload.blacklisted
+  end
+
+  test "auto-blacklist: a block that cannot be saved leaves the call spam, and it is pushed as spam" do
+    2.times do |i|
+      @tenant.calls.create!(call_sid: "abl-err-#{i}", call_control_id: "abl-err-#{i}", from_number: CALLER_FROM,
+                            contact: @contact, status: :spam, created_at: (i + 1).days.ago)
+    end
+    stub_whisper("Special offer!")
+    stub_moonshot("spam", 0.99, "Robocall")
+    pushes = capture_pushes
+    ContactPolicySetter.define_singleton_method(:call) { |**| raise ActiveRecord::StatementTimeout, "database is locked" }
+    perform_enqueued_jobs(only: NotifyJob) { ScreeningJob.new.perform(@call.id) rescue nil }
+    assert_equal "spam", @call.reload.status
+    assert_match "Spam", pushes.sole.headers["Title"]
+  ensure
+    ContactPolicySetter.singleton_class.remove_method(:call)
+    ContactPolicySetter.define_singleton_method(:call) { |tenant:, phone:, policy:, source:, name: nil, actor: nil| new(tenant: tenant, phone: phone, policy: policy, source: source, name: name, actor: actor).call }
   end
 
   test "auto-blacklist: nil threshold disables it regardless of spam count" do
@@ -449,38 +514,35 @@ class ScreeningJobTest < ActiveJob::TestCase
   test "report_terminal_failure degrades to a voicemail when a recording exists (P2-5)" do
     # @call has a recording_url, so a terminal transcription failure should NOT
     # be a dead :failed — the operator still gets the voicemail to act on.
-    notify = stub_request(:post, ENV["NTFY_URL"]).to_return(status: 200, body: "")
-    ScreeningJob.report_terminal_failure(@call.id, WhisperClient::TransportError.new("boom"))
+    pushes = capture_pushes
+    perform_enqueued_jobs(only: NotifyJob) do
+      ScreeningJob.report_terminal_failure(@call.id, WhisperClient::TransportError.new("boom"))
+    end
     @call.reload
     assert_equal "voicemail", @call.status
     assert_not_nil @call.notified_at
-    assert_requested notify
+    assert_equal "📨 #{CALLER_FROM} left a message", push_title(pushes.sole)
+    assert_includes push_lines(pushes.sole), "No transcript available: listen to the recording in the app."
   end
 
   test "report_terminal_failure marks :failed when there is no recording to fall back on" do
     @call.update!(recording_url: nil)
-    notify = stub_request(:post, ENV["NTFY_URL"]).to_return(status: 200, body: "")
-    ScreeningJob.report_terminal_failure(@call.id, WhisperClient::TransportError.new("boom"))
+    pushes = capture_pushes
+    perform_enqueued_jobs(only: NotifyJob) do
+      ScreeningJob.report_terminal_failure(@call.id, WhisperClient::TransportError.new("boom"))
+    end
     @call.reload
     assert_equal "failed", @call.status
-    assert_requested notify
-  end
-
-  test "report_terminal_failure releases the notified_at claim when the push fails" do
-    stub_request(:post, ENV["NTFY_URL"]).to_return(status: 503, body: "boom")
-
-    ScreeningJob.report_terminal_failure(@call.id, WhisperClient::TransportError.new("boom"))
-
-    @call.reload
-    assert_equal "voicemail", @call.status
-    assert_nil @call.notified_at, "claim must be released so a later attempt can re-alert"
+    assert_equal "⚠️ Message lost: #{CALLER_FROM}", push_title(pushes.sole)
   end
 
   test "report_terminal_failure does not double-push a call a NotifyJob already claimed" do
     @call.update!(notified_at: 5.minutes.ago)
     notify = stub_request(:post, ENV["NTFY_URL"]).to_return(status: 200, body: "")
 
-    ScreeningJob.report_terminal_failure(@call.id, WhisperClient::TransportError.new("boom"))
+    perform_enqueued_jobs(only: NotifyJob) do
+      ScreeningJob.report_terminal_failure(@call.id, WhisperClient::TransportError.new("boom"))
+    end
 
     assert_equal "voicemail", @call.reload.status
     assert_not_requested notify

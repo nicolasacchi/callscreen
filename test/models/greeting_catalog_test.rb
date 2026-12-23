@@ -114,6 +114,17 @@ class GreetingCatalogTest < ActiveSupport::TestCase
     assert_equal "custom_voice", GreetingCatalog.voice_for_language("custom_voice", "en")
   end
 
+  test "native_voice? tells which language a voice speaks; a cloned voice speaks both" do
+    assert GreetingCatalog.native_voice?("cb_it", "it")
+    refute GreetingCatalog.native_voice?("cb_it", "en")
+    assert GreetingCatalog.native_voice?("am_michael", "en")
+    refute GreetingCatalog.native_voice?("am_michael", "it")
+    %w[it en].each do |language|
+      assert GreetingCatalog.native_voice?("_t3", language)
+      refute GreetingCatalog.native_voice?("alice", language)
+    end
+  end
+
   test "voice_for_language maps Telnyx fallback voices (alice, man, woman) to Kokoro voices" do
     assert_equal "if_sara",    GreetingCatalog.voice_for_language("alice", "it")
     assert_equal "af_heart",   GreetingCatalog.voice_for_language("alice", "en")

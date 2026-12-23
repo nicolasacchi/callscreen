@@ -180,6 +180,36 @@ module Admin
       assert_no_match(/>\s*(Owner|Time of day|Render status|Italian|Tags)\s*</, @response.body)
     end
 
+    test "a phrase with doubtful audio asks to listen to it, in plain words, and offers the files" do
+      @tenant.update!(admin_locale: "it")
+      phrase = Phrase.create!(tenant: @tenant, slug: "riascolta", label: "X", kind: "user", text_it: "ciao")
+      own = @tenant.cloned_voice_dir
+      [ [ "cb_it", "natural" ], [ own, "slow_en" ], [ "_t999999", "natural" ] ].each do |voice, tone|
+        path = GreetingsStorage.path_for(phrase.slug, voice, tone)
+        FileUtils.mkdir_p(path.dirname)
+        File.binwrite(path, "RIFF")
+      end
+      phrase.update_columns(render_status: "rendered", last_render_error: GreetingWarning.message(
+        [ "cb_it/natural", "#{own}/slow_en", "_t999999/natural" ]
+      ))
+
+      get admin_phrases_url
+      assert_match "Riascoltala: la voce potrebbe aver aggiunto parole", @response.body
+      assert_no_match GreetingWarning::PREFIX, @response.body
+
+      get admin_phrase_url(phrase)
+      assert_match "Riascoltala: la voce potrebbe aver aggiunto parole", @response.body
+      assert_no_match(/_t999999/, @response.body)
+      sources = css_select("audio source").map { |source| source["src"] }
+      assert_equal 2, sources.size
+      sources.each do |source|
+        get source
+        assert_response :success, source
+      end
+    ensure
+      FileUtils.rm_rf(GreetingsStorage::ROOT.join("riascolta"))
+    end
+
     test "rerender queues the render and leaves a phrase with audio in use" do
       p = Phrase.create!(tenant: @tenant, slug: "rerender_me", label: "X",
                          kind: "user", text_it: "x", render_status: "rendered")

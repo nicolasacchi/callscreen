@@ -11,27 +11,29 @@ Stack: Rails 8.1, Ruby 3.4, SQLite, Solid Queue (no Redis/Sidekiq), Devise admin
 ```
 Inbound call → Telnyx Voice API → POST /telnyx/voice
                           ↓
-                  tenant + contact + CallPolicy
+             tenant + address book + CallPolicy + call mode
                           ↓
-        ┌─────────────────┼─────────────────┐
-        ↓                 ↓                 ↓
-   Hangup          Transfer           Screen
-   (blacklist)     (whitelist)        play greeting
-                                            ↓
-                                     record speech
-                                            ↓
-                                  recording.saved
-                                            ↓
-                                  ScreeningJob
-                                Whisper + LLM
-                                            ↓
-                          ┌─────────────────┼─────────────────┐
-                          ↓                 ↓                 ↓
-                       Hangup        Voicemail          Uncertain
-                       (spam)        (legit)            voicemail
-                                            ↓
-                                     ntfy push
+     ┌───────────────┬────┴──────────┬───────────────┐
+     ↓               ↓               ↓               ↓
+   Block        Let through      Voicemail        Screen
+   reject       ring the phone   prompt, beep     play greeting
+                + ntfy push          ↑               ↓
+                     └── no answer ──┤          record speech
+                                     ↓               ↓
+                              record message    ScreeningJob
+                                     ↓          Whisper + LLM
+                             TranscribeRecordingJob  ↓
+                                  Whisper       spam / legit / uncertain
+                                     └───────┬───────┘
+                                             ↓
+                                         ntfy push
 ```
+
+- **A choice per contact.** Let through, Screen, Voicemail or Block, made in the console, from a push, or in the railsdav address book for a contact, a group or a whole book. railsdav decides for the numbers saved there; callscreen keeps a copy for when it is unreachable.
+- **No forwarding loops.** A phone that has just diverted a call is not rung again, and a ringing phone that diverts the call back is recognised. In both cases the caller leaves a message, without questions.
+- **Call modes.** "I'm expecting a call" lets unknown callers through for a while, "Do not disturb" lets only the contacts and groups you chose to let through ring. Quiet hours do the latter every day.
+- **Pushes.** Who is calling while the phone rings, then what they said, with buttons that suit the call: call back, WhatsApp, let through, block, not spam. On Sunday evening a summary of the week.
+- **Watches itself.** Other LLM models answer when the first one fails, a daily test checks the classifier, and the operator is alerted when it, railsdav or the job queue stops working.
 
 ---
 
@@ -45,21 +47,22 @@ Inbound call → Telnyx Voice API → POST /telnyx/voice
 | `TELNYX_PUBLIC_KEY` | Base64-encoded raw 32-byte Ed25519 public key from your Telnyx account. Required for signed-webhook verification. |
 | `TELNYX_API_KEY` | Used to download recordings from `*.telnyx.com` |
 | `OPENROUTER_API_KEY` | Authentication for the OpenRouter LLM classifier |
-| `OPENROUTER_MODEL` | Model id, default `nvidia/nemotron-3-ultra-550b-a55b:free` (free, 2-4 s). OpenRouter withdraws free models without notice: every screened call then comes out "uncertain" with the reason `HTTP 404`, and this needs another id |
+| `OPENROUTER_MODEL` | Model id, default `nvidia/nemotron-3-ultra-550b-a55b:free` (free, 2-4 s). OpenRouter withdraws free models without notice; the fallback models then answer |
+| `OPENROUTER_FALLBACK_MODELS` | Optional, comma-separated model ids asked in this order when `OPENROUTER_MODEL` gives no verdict. Default: three free models (`SpamClassifier::DEFAULT_FALLBACK_MODELS`). At most four models are tried in all, within 45 seconds. When all fail, the call comes out "uncertain" |
 | `WHISPER_API_URL` | Faster-whisper service base URL, default `http://faster-whisper:8000` |
-| `NTFY_URL` | Full ntfy topic URL for push notifications |
+| `NTFY_URL` | Full ntfy topic URL for push notifications. Alerts about the service itself go only here |
 | `NTFY_TRUSTED_HOSTS` | Optional, comma-separated host names without scheme or port. A tenant's own ntfy URL must resolve to public addresses only, unless its host is the one in `NTFY_URL` or is listed here. Needed for a push server on a private network. Tenants can then reach any port on these hosts, so list only push servers. |
 | `NTFY_PRIORITY` | Optional, default `default` |
-| `FORWARD_NUMBER` | Optional E.164 number of last resort for trusted callers. They are transferred to the tenant's forward number, or to the tenant's own mobile number when that is empty, and only then to this one. |
-| `RAILSDAV_API_URL` | Optional. Base URL of the railsdav-app contacts service (e.g. `http://railsdav:3000`). When set together with `RAILSDAV_API_TOKEN`, inbound calls from contacts found there are auto-allowed/blocked according to the per-contact / per-addressbook policy in railsdav. Lookup fails open: if railsdav is unreachable, calls proceed through the normal screening pipeline. With the same two variables set (no extra configuration), every finished non-spam call from a valid E.164 number is also reported to railsdav's `POST /api/call_events` in the background (best-effort, retried on transient failures); railsdav may then auto-create an unverified contact for an unknown caller or copy a family member's contact. Later lookups return `origin` / `via` for such contacts, and callscreen treats `origin: caller` as unverified — it is never auto-allowed or presented as a contact the operator saved. On the railsdav side you must also set `CALLSCREEN_API_TOKEN` (same value) **and** `CALLSCREEN_API_USERNAME` (the railsdav username/email whose addressbooks should be consulted). |
+| `FORWARD_NUMBER` | Optional E.164 number or SIP address of last resort for callers who are let through. They are transferred to the tenant's forward number, or to the tenant's own mobile number when that is empty, and only then to this one. |
+| `RAILSDAV_API_URL` | Optional. Base URL of the railsdav-app contacts service (e.g. `http://railsdav:3000`). When set together with `RAILSDAV_API_TOKEN`, railsdav decides what happens when a number saved there calls (let through, screen, voicemail or block, set on the contact, its group or the address book), and choices made in callscreen are saved there too. If railsdav is unreachable, callscreen uses its own copy of the choices and screens everybody else. With the same two variables set (no extra configuration), every finished non-spam call from a valid E.164 number is also reported to railsdav's `POST /api/call_events` in the background (best-effort, retried on transient failures); railsdav may then auto-create an unverified contact for an unknown caller or copy a family member's contact. Later lookups return `origin` / `via` for such contacts, and callscreen treats `origin: caller` as unverified — it is screened like an unknown number until somebody makes a choice for it, and never presented as a contact the operator saved. On the railsdav side you must also set `CALLSCREEN_API_TOKEN` (same value) **and** `CALLSCREEN_API_USERNAME` (the railsdav username/email whose addressbooks should be consulted). |
 | `RAILSDAV_API_TOKEN` | Optional. Bearer token for `RAILSDAV_API_URL`. Must match `CALLSCREEN_API_TOKEN` set on the railsdav side. |
-| `RAILSDAV_LOOKUP_TIMEOUT`, `RAILSDAV_LOOKUP_OPEN_TIMEOUT` | Optional, defaults `1.5` and `0.5` seconds. How long an incoming call waits for the contacts lookup before it goes through normal screening. |
+| `RAILSDAV_LOOKUP_TIMEOUT`, `RAILSDAV_LOOKUP_OPEN_TIMEOUT` | Optional, defaults `1.5` and `0.5` seconds. How long an incoming call waits for the contacts lookup before callscreen decides by itself. |
 | `PHONE_DEFAULT_COUNTRY` | Optional, default `IT`. Country used to read numbers written without a prefix. Must be the same value on the railsdav side, or the two services key one number differently. |
 | `ADMIN_EMAIL` | Seed admin email |
 | `ADMIN_PASSWORD` | Seed admin password (REQUIRED in production) |
 | `SOLID_QUEUE_IN_PUMA` | Set to `1` to run the Solid Queue supervisor inside Puma; default off in dev, on in our Docker image |
 | `WEBHOOK_TOKEN_FALLBACK` | Set to `1` to accept the legacy `?token=` auth path (matching `WEBHOOK_TOKEN`) during cutover. Off unless set to `1`; remove it once Telnyx-side signing is confirmed working. |
-| `FORWARD_NUMBER_PREFIXES` | Optional, default `+39`. Comma-separated prefixes a tenant's forward-back number must start with. |
+| `FORWARD_NUMBER_PREFIXES` | Optional, default `+39`. Comma-separated prefixes a tenant's forward number must start with. Does not apply to SIP addresses; one with a phone number before the `@` is refused. |
 | `E2E_TENANT_SLUG` | Slug of the tenant that `SYNTHETIC_WEBHOOK_TOKEN` may act on. Required in production for the synthetic token to work at all; synthetic events for any other tenant are ignored. |
 | `SENTRY_DSN` | Optional. When set, errors are reported to Sentry with PII filtered. |
 | `SENTRY_TRACES_SAMPLE_RATE` | Optional, default `0.0` |
@@ -123,7 +126,7 @@ Deployment is via an out-of-repo compose file. Persistent storage is mounted at 
 2. **Enable webhook signing** on the application. Copy the public key (Base64-encoded raw 32 bytes) and set it as `TELNYX_PUBLIC_KEY`.
 3. **(Optional, during cutover)** Set both `WEBHOOK_TOKEN` and `WEBHOOK_TOKEN_FALLBACK=1` to also accept `?token=...` query-string authentication while signing is being set up. `WEBHOOK_TOKEN` alone does nothing. Remove `WEBHOOK_TOKEN_FALLBACK` once signing is verified. With neither `TELNYX_PUBLIC_KEY` nor the fallback, every webhook is refused and no call is answered; the boot log says so.
 4. **Provision a phone number** and assign it to the Call Control application.
-5. **Set the number trusted callers are transferred to**: the forward number in the tenant's profile (`/admin/profile/edit`). When it is empty the tenant's own mobile number is used, and `FORWARD_NUMBER` only when that is missing too.
+5. **Set the phone that rings for callers who are let through**: the forward number in the tenant's profile (`/admin/profile/edit`), a phone number or a SIP address (`sip:name@example.com`). When it is empty the tenant's own mobile number is used, and `FORWARD_NUMBER` only when that is missing too. A mobile that diverts its calls to the Telnyx number is not rung for those calls; a second phone or a SIP app is.
 
 ### Rotating `WEBHOOK_TOKEN`
 
@@ -144,11 +147,18 @@ Before starting a new version on an existing installation, check these settings:
 - `E2E_TENANT_SLUG` is required if `SYNTHETIC_WEBHOOK_TOKEN` is set in production.
 - `NTFY_TRUSTED_HOSTS` is needed if a tenant's own ntfy URL points at a private address on a host other than the one in `NTFY_URL`.
 - `FORWARD_NUMBER_PREFIXES` is needed if a tenant forwards outside `+39`.
+- `OPENROUTER_FALLBACK_MODELS` is optional: unless you set it, transcripts can also go to the three default fallback models on OpenRouter.
 - `CALLSCREEN_MOONSHOT_INPUT_USD_PER_1M` and `CALLSCREEN_MOONSHOT_OUTPUT_USD_PER_1M` now default to `0`; set them for a paid model.
 
 Save `storage/backups/` elsewhere first: every start deletes copies older than `BACKUP_KEEP_DAYS`, and an earlier version emptied the tenants' default phrase pools, which only an older copy still holds.
 
-If you use railsdav, deploy it first: finished calls reported to an older version are lost.
+If you use railsdav, the order matters:
+
+1. Deploy railsdav first. An older version loses the finished calls reported to it and cannot save a choice made in callscreen.
+2. Stop callscreen. With the new image, run `bin/rails callscreen:publish_local_choices`: it lists the numbers blocked or let through in callscreen that are saved in railsdav without a choice of their own. Run it again with `APPLY=1` to send them. Numbers in an old format are skipped, so rewrite those first (`callscreen:normalize_numbers`, below).
+3. Only then start the new version. From its first call on, railsdav decides for the numbers saved there, and a block that existed only in callscreen would be overwritten.
+
+Migration `20261223000001` runs at the start and adds the columns for call modes, quiet hours and routing. The "Whitelist" button of pushes sent by the old version no longer exists and shows an error in ntfy; "Mark spam" and "Report globally" keep working until they expire, 48 hours after the push.
 
 Run `bin/rails callscreen:normalize_numbers` with the new image before starting it. It writes nothing, and lists tenants that will not save, rules without effect and numbers in an old format, and default phrase pools that were lost. The full procedure, including the steps after the deploy, is in [the ops runbook](docs/ops/security-and-backup-runbook.md#7-upgrading-an-existing-installation).
 
@@ -158,7 +168,7 @@ Run `bin/rails callscreen:normalize_numbers` with the new image before starting 
 
 The greeting played at the start of every screened call is **selectable per tenant from the admin UI** (`/admin/profile/edit`). Two fields drive it:
 
-- `greeting_variant` — one of 10 slugs in `app/models/greeting_catalog.rb` (`informal_tu`, `formal_lei`, `business_meeting`, `brief_lei`, `brief_tu`, `apologetic`, `direct`, `warm`, `email_first`, `bilingual_short`). Default: `informal_tu`. All variants share the same core message ("sono impegnato, ditemi di cosa avete bisogno…") and say that the call is recorded. A greeting you write yourself has to say it too. Greetings do not include an email address.
+- `greeting_variant` — one of 10 slugs in `app/models/greeting_catalog.rb` (`informal_tu`, `formal_lei`, `business_meeting`, `brief_lei`, `brief_tu`, `apologetic`, `direct`, `warm`, `delegate_voicemail`, `bilingual_short`). Default: `informal_tu`. All variants share the same core message ("sono impegnato, ditemi di cosa avete bisogno…") and say that the call is recorded. A greeting you write yourself has to say it too. Greetings do not include an email address.
 - `greeting_voice` — one of `if_sara`, `im_nicola` (Kokoro Italian voices) or `alice`/`man`/`woman` (Telnyx built-in fallback).
 
 ### Two-tier playback
@@ -194,7 +204,7 @@ Two retention windows, both configured via the admin Settings page:
 | `auto_delete_days` | 30 | The voicemail audio file (`storage/recordings/<sid>.wav`) and the row's `recording_local_path` |
 | `auto_delete_transcripts_days` | 30 | `voicemail_transcript`, `screening_transcript`, and `ai_classification` columns on Call rows past this age |
 
-Phone numbers on curated Contacts (named, whitelisted, or blacklisted) are retained indefinitely so blacklist/whitelist decisions continue to work across cleanup runs. The same window that scrubs transcripts also prunes (a) Call rows for calls rejected at `call.initiated` (rate limit, blacklist, rule, railsdav block, global spam DB — sources that never produce a recording) and (b) auto-created Contacts with no remaining calls and no operator data. Screened and legit Call rows keep `from_number` and the billing columns indefinitely. Calls rejected by `CallPolicy` never create a Contact row in the first place; the admin call-detail buttons (Block/Whitelist Number) and the ntfy actions re-create one on demand. To remove a contact from the address book without erasing its historical call records, delete it from **Contacts**; this is an unlink operation, not a privacy erasure. For verified erasure, use the retention/DSAR procedure and remove associated call audio and PII according to policy.
+Phone numbers on curated Contacts (named, whitelisted, or blacklisted) are retained indefinitely so blacklist/whitelist decisions continue to work across cleanup runs. The same window that scrubs transcripts also prunes (a) Call rows for calls rejected at `call.initiated` (rate limit, blacklist, rule, railsdav block, global spam DB — sources that never produce a recording) and (b) auto-created Contacts with no remaining calls and no operator data. Screened and legit Call rows keep `from_number` and the billing columns indefinitely. Calls rejected by `CallPolicy` never create a Contact row in the first place; a choice made on the call page or from a push creates one on demand. To remove a contact from the address book without erasing its historical call records, delete it from **Contacts**; this is an unlink operation, not a privacy erasure. For verified erasure, use the retention/DSAR procedure and remove associated call audio and PII according to policy.
 `CleanupRecordingsJob` runs daily at 03:00 Europe/Rome via Solid Queue's recurring scheduler (`config/recurring.yml`).
 
 ---
@@ -204,11 +214,12 @@ Phone numbers on curated Contacts (named, whitelisted, or blacklisted) are retai
 Behind `/admin/login`. Devise with `:lockable` (5 failed attempts → 1-hour lock), `:timeoutable` (30-minute idle session), `:trackable` (records sign-in count, IP, last login). Rack::Attack rate-limits the login endpoint at 10 requests/5 minutes per IP and 5 requests/20 minutes per submitted email.
 
 Pages:
-- **Dashboard** — call counts (today + 30-day chart), contact stats, 15 most recent calls, 10 most recent admin audit-log entries
-- **Calls** — paginated, filterable by status; search by phone number; per-call detail view with screening transcript, voicemail transcript, AI classification, recording playback. Per-call buttons: Mark Spam / Mark Legit / Block Number (each writes an `AuditLog` entry).
-- **Contacts** — CRUD for caller records; `whitelisted` / `blacklisted` flags; auto-created on inbound calls that are answered or forwarded (rejected calls skip Contact creation; the row is re-created on demand by the call-detail / ntfy actions).
+- **Dashboard** — what happens to callers right now, with one-tap call modes; call counts (today + 30-day chart), contact stats, screening insights, 15 most recent calls
+- **Calls** — paginated, filterable by status; search by phone number; per-call detail view with screening transcript, voicemail transcript, AI classification, recording playback. Mark Spam / Mark Legit, and "When they call" for the number: let through, screen, voicemail or block (each writes an `AuditLog` entry).
+- **Contacts** — CRUD for caller records, with the same "When they call" choice; auto-created on inbound calls that are answered or forwarded (rejected calls skip Contact creation; the row is created on demand by a choice on the call page or in a push).
 - **Rules** — prefix / regex / keyword rules with allow / block actions, priority ordering, hit-count tracking. Regex rules are validated for ReDoS at save time and bounded to 1s match time globally.
-- **Settings** — operator-tunable values (greeting voice/language/text, voicemail prompt, spam sensitivity, max recording length, retention windows). All writes go through per-key validators; bad values surface as flash alerts.
+- **Profile** — the owner's own settings: forward number, greeting and voices, time zone, quiet hours, limits, ntfy address.
+- **Settings** — operator-wide values (greeting text, spam sensitivity, retention windows, Telnyx number) and the carrier codes for call forwarding. All writes go through per-key validators; bad values surface as flash alerts.
 
 ---
 
@@ -219,7 +230,8 @@ Pages:
 | Webhook returning 401 | `Telnyx-Signature-Ed25519` header missing or `TELNYX_PUBLIC_KEY` wrong; OR (fallback path) `?token=` mismatch with `WEBHOOK_TOKEN`. Check `bin/rails log:tail` for the request_id. |
 | Voicemails not being transcribed | Check `SOLID_QUEUE_IN_PUMA=1` is set in the deployed container, then `bin/rails callscreen:purge_failed_jobs` after fixing whatever raised. |
 | ntfy not firing | Check the consecutive-failure warning in logs; verify `NTFY_URL` is reachable from the container. |
-| OpenRouter rate-limited | Falls back gracefully to "uncertain" classification → caller is sent to voicemail. No action needed unless this is sustained. |
+| Screened calls come out "uncertain" with a reason like `HTTP 404` or `LLM timeout` | No model gave a verdict. The operator gets an alert after three such calls in a row or a failed daily test. Set `OPENROUTER_MODEL` / `OPENROUTER_FALLBACK_MODELS` to models that exist; check the key and the credit. |
+| A saved contact goes to voicemail instead of ringing | The call page shows what was decided and why. Usually the mobile had diverted the call itself: set a second phone or a SIP address as forward number. Otherwise a call mode or the quiet hours are active. |
 | Stuck call stuck in `screening` status | Likely the `/telnyx/screen` callback never arrived. Check Telnyx dashboard logs for the call SID. |
 | Disk filling up | `auto_delete_days` cleanup not running; check Solid Queue dashboard or run `CleanupRecordingsJob.new.perform` manually. |
 
@@ -231,6 +243,7 @@ Pages:
 bin/rails callscreen:rotate_webhook_token             # generate a fresh token
 bin/rails callscreen:reclassify[CALL_ID]              # re-run SpamClassifier on stored transcript
 bin/rails callscreen:purge_failed_jobs                # clear failed Solid Queue jobs
+bin/rails callscreen:publish_local_choices            # list the numbers blocked or let through here and saved in railsdav without a choice of their own; APPLY=1 sends the choice
 bin/rails callscreen:normalize_numbers                # list numbers saved in an old format and other outdated rows; APPLY=1 rewrites the numbers
 bin/rails callscreen:restore_default_pool SLUG=<slug> # show the default phrase pool a tenant lost, rebuilt from its calls; APPLY=1 restores it
 ```

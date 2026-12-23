@@ -7,10 +7,6 @@
     <dd><%= phone_link(@contact.phone) %></dd>
     <dt><%= t("admin.columns.name") %></dt>
     <dd><%= @contact.name || "-" %></dd>
-    <dt><%= t("admin.contacts.whitelisted") %></dt>
-    <dd><%= @contact.whitelisted? ? t("admin.yes_label") : t("admin.no_label") %></dd>
-    <dt><%= t("admin.contacts.blacklisted") %></dt>
-    <dd><%= @contact.blacklisted? ? t("admin.yes_label") : t("admin.no_label") %></dd>
     <dt><%= t("admin.contacts.total_calls") %></dt>
     <dd><%= @contact.calls_count %></dd>
     <dt><%= t("admin.contacts.last_called") %></dt>
@@ -19,6 +15,8 @@
     <dd><%= @contact.notes || "-" %></dd>
   </dl>
 </div>
+
+<%= render "admin/shared/call_policy", current: @call_policy, url: call_policy_admin_contact_path(@contact) %>
 
 <div class="actions" style="margin-bottom: 1rem;">
   <%= link_to t("admin.actions.edit"), edit_admin_contact_path(@contact), class: "btn btn-sm" %>

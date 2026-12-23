@@ -41,6 +41,6 @@ en:
       spam: "spam"
       legit: "legit"
       uncertain: "uncertain"
-      unknown: "unknown"
+      unknown: "no message"
       voicemail: "voicemail"
       failed: "failed"

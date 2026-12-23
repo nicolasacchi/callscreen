@@ -31,4 +31,11 @@ class VoiceSelectorTest < ActiveSupport::TestCase
     assert_equal first, second
     assert_equal idx, @tenant.reload.voice_rotation_index, "cursor must not advance on the cached re-pick"
   end
+
+  test "an Italian caller never hears an English voice of the rotation" do
+    @tenant.update!(voice_rotation_enabled: true, voice_rotation_voices: "af_heart,am_michael,if_sara", voice_rotation_index: 0)
+    assert_equal "if_sara", VoiceSelector.for_call!(@call)
+    assert_equal "if_sara", @call.reload.selected_voice
+    assert_equal 1, @tenant.reload.voice_rotation_index
+  end
 end

@@ -14,18 +14,22 @@ class SweepStuckCallsJob < ApplicationJob
   # dead air with no follow-up event coming. We deliberately do NOT sweep
   # "bridged" (the caller is connected to the operator on a separate leg — that
   # conversation can run arbitrarily long and fires no webhook on this row) or
-  # "recording" (a legacy voicemail can run up to max_recording_seconds).
+  # "recording" (a voicemail can run up to max_recording_seconds).
   # Sweeping those would cut off live, legitimate calls.
   #
-  # "transfer_dialing" IS swept: call.bridged moves a connected transfer to
-  # "bridged" within timeout_secs (~15s), so a call left in transfer_dialing
-  # past the cutoff is one whose transfer was accepted but never connected —
-  # previously stranded forever (the leg fires no further event).
+  # "transfer_dialing" IS swept: within timeout_secs (~15s) either call.bridged
+  # or the hangup of the dialled leg moves the call on, so one still ringing past
+  # the cutoff lost that event.
+  #
+  # A swept voicemail call keeps status :recording without a recording_url, which
+  # ReconcileStuckScreeningsJob then reports as a missed call.
   SWEEPABLE_STATES = %w[
     answered
     screening_prompt_playing
     screening_recording
     transfer_dialing
+    voicemail_answering
+    voicemail_prompt_playing
     hanging_up_after_speak
     spam_disclose_playing
     troll_playing
@@ -39,7 +43,19 @@ class SweepStuckCallsJob < ApplicationJob
         .find_each do |call|
       Rails.logger.warn("SweepStuckCallsJob: finalizing stuck call #{call.id} (flow_state=#{call.flow_state}, age=#{(Time.current - call.updated_at).to_i}s)")
       CallControlClient.new.hangup(call.call_control_id) if call.call_control_id.present?
-      call.update!(flow_state: "done")
+      close(call)
     end
+  end
+
+  private
+
+  def close(call)
+    unanswered_ring = call.flow_state == "transfer_dialing"
+    if unanswered_ring
+      call.routing = call.routing_with_ring("no_answer")
+      call.status  = :unknown if call.legit?
+    end
+    call.update!(flow_state: "done")
+    NotifyJob.perform_later(call.id) if unanswered_ring && call.unknown? && call.ring_push_failed?
   end
 end

@@ -56,6 +56,7 @@ en:
         rendering: "rendering"
         rendered: "rendered"
         failed: "failed"
+      voice_warning: "Listen to it again: the voice may have added or skipped words."
       index:
         title: "Phrases"
         new: "+ New phrase"

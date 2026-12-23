@@ -41,6 +41,15 @@ class WhisperClientTest < ActiveSupport::TestCase
     assert_raises(WhisperClient::TransportError) { WhisperClient.new(@path).transcribe }
   end
 
+  test "asks Whisper to skip silence, on which it can loop" do
+    captured = nil
+    stub_request(:post, @url)
+      .with { |req| captured = req.body.to_s; true }
+      .to_return(status: 200, body: { text: "x" }.to_json)
+    WhisperClient.new(@path).transcribe
+    assert_match(/name="vad_filter"\r?\n\r?\ntrue\b/m, captured)
+  end
+
   test "clamps an unsupported language to it" do
     captured = nil
     stub_request(:post, @url)

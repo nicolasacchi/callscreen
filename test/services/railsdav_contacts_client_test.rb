@@ -234,12 +234,66 @@ class RailsdavContactsClientTest < ActiveSupport::TestCase
     assert_equal(
       RailsdavContactsClient::Result.new(
         matched?: true, name: "Mario", policy: "allow", addressbook: "Family", contact_id: 7,
-        kind: "individual", groups: [ "Amici" ], spam_global: false, spam_metadata: {}
+        kind: "individual", groups: [ "Amici" ], spam_global: false, spam_metadata: {},
+        policy_source: "addressbook"
       ),
       result
     )
     refute result.via_family?
     refute result.auto_caller?
+    assert result.own?
+    assert result.saved?
+  end
+
+  test "reports where the policy comes from and links the contact page" do
+    result = lookup_with(policy: "voicemail", via: "own", policy_source: "group", policy_group: "Lavoro\r\nX",
+                         contact_url: "https://contacts.example.com/contacts/7")
+
+    assert_equal "voicemail", result.policy
+    assert_equal "group", result.policy_source
+    assert_equal "LavoroX", result.policy_group
+    assert_equal "https://contacts.example.com/contacts/7", result.contact_url
+  end
+
+  test "an unknown policy_source counts as the address book's" do
+    assert_equal "addressbook", lookup_with(policy: "screen", policy_source: "automatic").policy_source
+    assert_equal "addressbook", lookup_with(policy: "allow", policy_source: [ "contact" ]).policy_source
+  end
+
+  test "a policy_group is capped like every other string" do
+    result = lookup_with(policy_source: "group", policy_group: "x" * 1000)
+
+    assert_equal RailsdavContactsClient::MAX_STRING_LEN, result.policy_group.length
+  end
+
+  test "a contact_url that is not a plain http(s) address of at most 500 characters is dropped" do
+    longest = "https://contacts.example.com/".ljust(500, "a")
+    assert_equal longest, lookup_with(contact_url: longest).contact_url
+
+    [ "#{longest}a", "javascript:alert(1)", "ftp://contacts.example.com/7", "/contacts/7", "https://",
+      "https://contacts.example.com/7\r\nX-Evil: 1", "https://exa mple.com/", "", 7, { "a" => 1 }, nil ].each do |bad|
+      result = lookup_with(contact_url: bad)
+      assert result.matched?, bad.inspect
+      assert_nil result.contact_url, bad.inspect
+    end
+  end
+
+  test "own? and saved? tell the operator's entries from family matches and captured callers" do
+    saved = lookup_with(via: "own", origin: nil)
+    assert saved.own?
+    assert saved.saved?
+
+    captured = lookup_with(via: "own", origin: "caller")
+    assert captured.own?
+    refute captured.saved?
+
+    family = lookup_with(via: "family", policy_source: nil)
+    refute family.own?
+    refute family.saved?
+    assert_nil family.policy_source
+
+    refute RailsdavContactsClient::MISS.own?
+    refute RailsdavContactsClient::MISS.saved?
   end
 
   test "coerces invalid policy values to nil" do
@@ -333,5 +387,44 @@ class RailsdavContactsClientTest < ActiveSupport::TestCase
       assert result.spam_global?
       assert_equal({}, result.spam_metadata)
     end
+  end
+
+  test "lookup_for gives a tenant without its own address book only the global spam verdict" do
+    other = tenants(:other)
+    other.update_columns(railsdav_username: nil)
+    stub_match(spam_global: true, spam_metadata: { source: "feed", report_count: 9 })
+
+    result = RailsdavContactsClient.lookup_for(other, "+393331234567")
+
+    assert_not result.matched?
+    assert_not result.saved?
+    assert_equal [ nil, nil, nil, nil ], [ result.name, result.policy, result.contact_id, result.addressbook ]
+    assert result.spam_global?
+    assert_equal 9, result.spam_metadata["report_count"]
+  end
+
+  test "lookup_for keeps the match for a linked tenant, and for the default one even when not linked" do
+    tenants(:default).update_columns(railsdav_username: nil)
+    stub_match
+
+    [ tenants(:other), tenants(:default) ].each do |tenant|
+      result = RailsdavContactsClient.lookup_for(tenant, "+393331234567")
+      assert result.saved?, tenant.slug
+      assert_equal "Mario", result.name
+    end
+  end
+
+  private
+
+  def lookup_with(**fields)
+    stub_match(**fields)
+    RailsdavContactsClient.lookup("+393331234567")
+  end
+
+  def stub_match(**fields)
+    stub_request(:get, %r{railsdav\.test:3000/api/contact_lookup}).to_return(
+      status: 200, headers: { "Content-Type" => "application/json" },
+      body: { match: true, name: "Mario", policy: "screen", contact_id: 7 }.merge(fields).to_json
+    )
   end
 end

@@ -395,6 +395,130 @@ class TenantTest < ActiveSupport::TestCase
     assert_equal "https://ntfy.example.com/topic", @default.reload.ntfy_url
   end
 
+  test "a mode chosen by hand lasts until its end, or until changed when it has none" do
+    now = Time.utc(2030, 1, 9, 12)
+    @other.set_call_mode!("open", now + 1.hour)
+    assert_equal "open", @other.current_call_mode(at: now)
+    assert_equal now + 1.hour, @other.current_call_mode_ends_at(at: now)
+    assert_equal "normal", @other.current_call_mode(at: now + 1.hour)
+
+    @other.set_call_mode!("quiet", nil)
+    assert_equal "quiet", @other.current_call_mode(at: now + 1.year)
+    assert_nil @other.current_call_mode_ends_at(at: now)
+  end
+
+  test "an expired mode gives way to the quiet hours, a running one does not" do
+    rome = Time.find_zone!("Europe/Rome")
+    @other.assign_attributes(quiet_from_hour: 22, quiet_to_hour: 7,
+                             call_mode: "open", call_mode_until: rome.local(2030, 1, 9, 23, 0))
+    assert_equal "open", @other.current_call_mode(at: rome.local(2030, 1, 9, 22, 30))
+    assert_equal "quiet", @other.current_call_mode(at: rome.local(2030, 1, 9, 23, 0))
+    assert_equal rome.local(2030, 1, 10, 7, 0), @other.current_call_mode_ends_at(at: rome.local(2030, 1, 9, 23, 0))
+  end
+
+  test "an unknown call mode is refused" do
+    assert_raises(ArgumentError) { @other.set_call_mode!("loud", nil) }
+    assert_equal "normal", @other.reload.call_mode
+  end
+
+  test "quiet hours include their first hour and not their last, also across midnight" do
+    rome = Time.find_zone!("Europe/Rome")
+    {
+      [ 22, 7 ]  => { [ 21, 59 ] => "normal", [ 22, 0 ] => "quiet", [ 0, 0 ] => "quiet", [ 6, 59 ] => "quiet", [ 7, 0 ] => "normal" },
+      [ 13, 15 ] => { [ 12, 59 ] => "normal", [ 13, 0 ] => "quiet", [ 14, 59 ] => "quiet", [ 15, 0 ] => "normal" },
+      [ 22, 0 ]  => { [ 23, 59 ] => "quiet", [ 0, 0 ] => "normal" },
+      [ 8, 8 ]   => { [ 8, 0 ] => "normal", [ 20, 0 ] => "normal" },
+      [ nil, nil ] => { [ 3, 0 ] => "normal" }
+    }.each do |(from, to), expected|
+      @other.assign_attributes(quiet_from_hour: from, quiet_to_hour: to)
+      expected.each do |(hour, minute), mode|
+        assert_equal mode, @other.current_call_mode(at: rome.local(2030, 1, 9, hour, minute)), "#{from}-#{to} at #{hour}:#{minute}"
+      end
+    end
+  end
+
+  test "quiet hours keep to the clock on the nights it changes" do
+    rome = Time.find_zone!("Europe/Rome")
+    @other.assign_attributes(quiet_from_hour: 22, quiet_to_hour: 7)
+    # 02:00 becomes 03:00 on 28 March 2027, 03:00 becomes 02:00 on 31 October.
+    { rome.local(2027, 3, 27, 23, 0) => Time.utc(2027, 3, 28, 5), rome.local(2027, 10, 30, 23, 0) => Time.utc(2027, 10, 31, 6) }
+      .each do |evening, morning|
+      assert_equal morning, @other.current_call_mode_ends_at(at: evening)
+      assert_equal "quiet", @other.current_call_mode(at: morning - 1.minute)
+      assert_equal "normal", @other.current_call_mode(at: morning)
+    end
+
+    # The starting hour does not exist that night.
+    @other.quiet_from_hour = 2
+    assert_equal "normal", @other.current_call_mode(at: Time.utc(2027, 3, 28, 0, 59))
+    assert_equal "quiet", @other.current_call_mode(at: Time.utc(2027, 3, 28, 1, 0))
+  end
+
+  test "quiet hours follow the tenant's own time zone" do
+    @other.assign_attributes(quiet_from_hour: 22, quiet_to_hour: 7, time_zone: "America/New_York")
+    assert_equal "normal", @other.current_call_mode(at: Time.utc(2030, 1, 9, 22, 0)) # 17:00 there
+    assert_equal "quiet", @other.current_call_mode(at: Time.utc(2030, 1, 10, 4, 0))  # 23:00 there
+  end
+
+  test "quiet hours are 0 to 23, both or none" do
+    [ [ 22, nil ], [ nil, 7 ], [ 24, 7 ], [ 22, -1 ], [ "ten", 7 ], [ 22.5, 7 ] ].each do |from, to|
+      @other.assign_attributes(quiet_from_hour: from, quiet_to_hour: to)
+      refute @other.valid?, [ from, to ].inspect
+    end
+    [ [ "", "" ], [ "0", "23" ] ].each do |from, to|
+      @other.assign_attributes(quiet_from_hour: from, quiet_to_hour: to)
+      assert @other.valid?, @other.errors.full_messages.to_sentence
+    end
+  end
+
+  test "calls can be forwarded to a SIP address, whatever the allowed prefixes" do
+    {
+      "sip:name@sip.example.com" => "sip:name@sip.example.com",
+      "sip:mario@sip.telnyx.com" => "sip:mario@sip.telnyx.com",
+      "sip:user3331234567@example.com" => "sip:user3331234567@example.com",
+      "sip:1001@pbx.example.com" => "sip:1001@pbx.example.com",
+      "sips:name.surname-1@example.com:5061" => "sips:name.surname-1@example.com:5061",
+      " Sip:Name@example.com\n" => "sip:Name@example.com"
+    }.each do |typed, stored|
+      @other.reload.update!(forward_back_number: typed)
+      assert_equal stored, @other.reload.forward_back_number
+    end
+  end
+
+  test "a phone number cannot be hidden in a SIP address" do
+    %w[
+      sip:+15550100@sip.telnyx.com sip:0039333123456@example.com sip:390612345678@example.com
+      sips:+1-555-0100@example.com:5061 SIP:+39.333.123_4567@example.com sip:12345@example.com sip:+-1.2.3.4.5-@example.com
+    ].each do |typed|
+      @other.reload.forward_back_number = typed
+      refute @other.valid?, typed
+      assert_equal [ :sip_user_is_number ], @other.errors.details[:forward_back_number].pluck(:error), typed
+    end
+  end
+
+  test "a malformed SIP address is refused with one clear message" do
+    [
+      "sip:", "sip:name", "sip:@example.com", "sip:name@", "sip:name@localhost", "sip:na me@example.com",
+      "sip:name:secret@example.com", "sip:name@example..com", "sip:name@example.com:port", "sip:name@example.com;transport=tcp",
+      "sip:name@example.com\nsip:other@example.com", "name@example.com", "https://example.com",
+      "sip:%2B15550100@example.com", "sip:%31%32%33%34%35@example.com", "sip:na%6De@example.com"
+    ].each do |typed|
+      @other.reload.forward_back_number = typed
+      refute @other.valid?, typed.inspect
+      assert @other.errors.of_kind?(:forward_back_number, :invalid), typed.inspect
+    end
+
+    @other.reload.forward_back_number = "sip:name"
+    @other.valid?
+    assert_equal 1, @other.errors[:forward_back_number].size
+  end
+
+  test "a SIP address is not a mobile number" do
+    @other.mobile_number = "sip:3331234567@example.com"
+    refute @other.valid?
+    assert_equal "sip:3331234567@example.com", @other.mobile_number
+  end
+
   # === DM-2: blank phone numbers nilify; partial unique index allows many blanks ===
 
   test "blank mobile_number is nilified and multiple tenants may leave it blank" do

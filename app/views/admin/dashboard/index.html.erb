@@ -1,6 +1,8 @@
 <% content_for :title, t("admin.nav.dashboard") %>
 <h1><%= t("admin.nav.dashboard") %></h1>
 
+<%= render "call_mode", tenant: viewing_tenant %>
+
 <% if @stats[:total_all].zero? %>
   <% profile_link = if viewing_tenant == current_tenant
        link_to(t("admin.nav.profile"), edit_admin_profile_path)

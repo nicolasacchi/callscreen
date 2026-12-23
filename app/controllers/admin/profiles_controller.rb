@@ -50,6 +50,8 @@ module Admin
         :tod_afternoon_hour,
         :tod_evening_hour,
         :tod_night_hour,
+        :quiet_from_hour,
+        :quiet_to_hour,
         :voice_clone_active,
         :voice_rotation_enabled,
         voice_rotation_voices: []

@@ -48,7 +48,8 @@ en:
         new_password: "New password (leave blank to keep)"
         initial_password: "Initial password"
         mobile: "Mobile (carrier-forward source, E.164)"
-        forward_back: "Forward-back (E.164)"
+        forward_back: "Forward number or SIP address"
+        forward_back_hint: "A number with its country code, or a SIP address (e.g. sip:name@sip.telnyx.com). If blank, the mobile is used."
         dedicated: "Dedicated Telnyx number (B1 path; optional)"
         dedicated_hint_html: >-
           Leave blank for the default B2 path (shared number + History-Info routing).

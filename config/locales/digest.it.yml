@@ -1,0 +1,30 @@
+it:
+  digest:
+    title:
+      one: "📊 La tua settimana: %{count} chiamata"
+      other: "📊 La tua settimana: %{count} chiamate"
+    let_through: "Fatte passare: %{count}"
+    messages: "Messaggi lasciati: %{count}"
+    screened: "Filtrate: %{count}"
+    spam: "Spam fermato: %{count}"
+    repeat_callers: "Hanno chiamato più volte senza lasciare un messaggio:"
+    cost: "Costo: %{amount}"
+  # Pushes to the operator about the service itself.
+  operator:
+    health:
+      title:
+        one: "⚠️ Callscreen: %{count} problema rilevato"
+        other: "⚠️ Callscreen: %{count} problemi rilevati"
+      railsdav_down: "Railsdav non raggiungibile"
+      dead_jobs: "Job falliti (ultima ora): %{count}"
+      stale_jobs: "Job in coda senza worker (>15 min): %{count}"
+      failed_calls: "Chiamate fallite (ultima ora): %{count}"
+      failed_renders: "Render falliti (ultima ora): %{count}"
+      stuck_calls: "Chiamate bloccate: %{count}"
+      classifier: "L'AI non ha classificato le ultime chiamate filtrate (almeno %{count} di fila). Motivo: %{reason}"
+      canary: "L'ultima prova giornaliera dell'AI non è riuscita. Motivo: %{reason}"
+      credit: "Credito OpenRouter quasi finito: %{amount}. Senza credito si ferma la ricerca online dei numeri sconosciuti."
+    canary:
+      title: "⚠️ L'AI non riconosce più lo spam"
+      message: "La prova giornaliera non è riuscita: le chiamate filtrate possono arrivare come incerte.\nMotivo: %{reason}"
+      wrong_verdict: "risposta sbagliata"

@@ -69,10 +69,29 @@ class CallControlClientTest < ActiveSupport::TestCase
     assert_equal 3, captured["timeout_secs"]
   end
 
+  test "record_stop issues POST /actions/record_stop" do
+    s = stub_action(:record_stop)
+    @client.record_stop(CCID)
+    assert_requested s
+  end
+
   test "transfer posts to + timeout_secs" do
     s = stub_action(:transfer, body_match: hash_including(to: "+393990000001", timeout_secs: 15))
     @client.transfer(CCID, to: "+393990000001")
     assert_requested s
+  end
+
+  test "transfer sends the dialled leg's client state Base64-encoded, and only when given" do
+    bodies = []
+    stub_request(:post, "https://api.telnyx.com/v2/calls/#{CCID}/actions/transfer")
+      .with { |req| bodies << JSON.parse(req.body); true }
+      .to_return(status: 200, body: "{}")
+
+    @client.transfer(CCID, to: "+393990000001", target_leg_client_state: "ring:42")
+    @client.transfer(CCID, to: "+393990000001")
+
+    assert_equal "ring:42", Base64.strict_decode64(bodies.first["target_leg_client_state"])
+    assert_not bodies.last.key?("target_leg_client_state")
   end
 
   test "passes X-Request-ID header from Current.request_id" do

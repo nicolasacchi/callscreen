@@ -27,14 +27,16 @@ class RailsdavCallEventReporterTest < ActiveSupport::TestCase
     result = RailsdavCallEventReporter.report(
       phone: PHONE, status: "legit", username: "mario", call_id: "v3:abc",
       summary: "Chiede un preventivo.", caller_name: "Mario Rossi",
-      caller_organization: "Idraulica Rossi", occurred_at: "2026-12-22T10:00:00Z"
+      caller_organization: "Idraulica Rossi", occurred_at: "2026-12-22T10:00:00Z",
+      call_url: "https://calls.example.com/admin/calls/7"
     )
 
     assert_equal({ ok: true, action: "captured" }, result)
     assert_equal({
       "phone" => PHONE, "status" => "legit", "username" => "mario", "call_id" => "v3:abc",
       "summary" => "Chiede un preventivo.", "caller_name" => "Mario Rossi",
-      "caller_organization" => "Idraulica Rossi", "occurred_at" => "2026-12-22T10:00:00Z"
+      "caller_organization" => "Idraulica Rossi", "occurred_at" => "2026-12-22T10:00:00Z",
+      "call_url" => "https://calls.example.com/admin/calls/7"
     }, sent)
   end
 

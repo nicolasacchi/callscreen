@@ -284,7 +284,135 @@ class SpamClassifierTest < ActiveSupport::TestCase
     end
   end
 
+  # === Fallback models ===
+
+  test "tries the models in order and stops at the first verdict" do
+    stub_model("first:free", status: 404)
+    stub_model("second:free", content: { classification: "legit", confidence: 0.8, reason: "ok" })
+
+    result = with_models("first:free", "second:free, third:free") { classify }
+
+    assert_equal "legit", result["classification"]
+    assert_equal "second:free", result["model"]
+    assert_not result.key?("error")
+    assert_equal %w[first:free second:free], @asked
+  end
+
+  test "moves on after every kind of answer that another model may improve" do
+    truncated = { choices: [ { finish_reason: "length", message: { content: "{\"classif" } } ] }.to_json
+    no_verdicts = [
+      { status: 400, body: { error: { message: "first:free is not a valid model ID", code: 400 } }.to_json },
+      { status: 402 }, { status: 403 }, { status: 408 }, { status: 429 }, { status: 503 },
+      { body: truncated },
+      { body: { error: { message: "provider down" } }.to_json },
+      { body: "[]" },
+      { content: "legit" },
+      { content: [ "legit" ] },
+      { content: { classification: "ham", confidence: 0.9 } },
+      { content: { classification: "legit", confidence: "high" } },
+      { content: { classification: "legit", confidence: nil } },
+      { content: { classification: "legit", confidence: 85 } },
+      { content: { classification: "legit" } }
+    ]
+    stub_model("second:free", content: { classification: "spam", confidence: 1, reason: "ok" })
+
+    no_verdicts.each do |answer|
+      stub_model("first:free", **answer)
+      result = with_models("first:free", "second:free") { classify }
+      assert_equal [ "spam", "second:free" ], result.values_at("classification", "model"), "after #{answer.inspect}"
+    end
+  end
+
+  test "moves on after a timeout" do
+    stub_request(:post, ENDPOINT).with { |req| JSON.parse(req.body)["model"] == "first:free" }.to_timeout
+    stub_model("second:free", content: { classification: "spam", confidence: 0.9, reason: "ok" })
+
+    assert_equal "second:free", with_models("first:free", "second:free") { classify }["model"]
+  end
+
+  test "a refused key is not tried again with the other models" do
+    stub_model("first:free", status: 401)
+
+    result = with_models("first:free", "second:free") { classify }
+
+    assert_equal "HTTP 401", result["reason"]
+    assert_equal %w[first:free], @asked
+  end
+
+  test "when every model fails the result is an error with the last reason" do
+    stub_model("first:free", status: 404)
+    stub_model("second:free", status: 429)
+
+    result = with_models("first:free", "second:free") { classify }
+
+    assert_equal [ "uncertain", 0.0, "HTTP 429", true ],
+                 result.values_at("classification", "confidence", "reason", "error")
+    assert_nil result["model"]
+  end
+
+  test "asks at most four models, each only once" do
+    %w[a b c d e].each { |model| stub_model(model, status: 503) }
+
+    with_models("a", "a,b,c,d,e") { classify }
+
+    assert_equal %w[a b c d], @asked
+  end
+
+  test "starts no further model once the time for the call is used up" do
+    clock = 0
+    classifier = SpamClassifier.new("hi", from_number: "+39")
+    classifier.define_singleton_method(:monotonic_now) { clock }
+    %w[a b c d].each { |model| stub_model(model, status: 503) { clock += 23 } }
+
+    result = with_models("a", "b,c,d") { classifier.classify }
+
+    assert_equal %w[a b], @asked
+    assert_equal "HTTP 503", result["reason"]
+  end
+
+  test "a blank fallback list means the built-in one" do
+    with_models("first:free", "") do
+      assert_equal [ "first:free", *SpamClassifier::DEFAULT_FALLBACK_MODELS ], SpamClassifier.models
+    end
+  end
+
+  test "without an API key nothing is sent and the result says so" do
+    result = with_env("OPENROUTER_API_KEY" => "") { classify }
+
+    assert_equal [ "uncertain", "OPENROUTER_API_KEY is not set", true ],
+                 result.values_at("classification", "reason", "error")
+    assert_not_requested :post, ENDPOINT
+  end
+
   private
+
+  def classify
+    @asked = []
+    SpamClassifier.new("hi", from_number: "+39").classify
+  end
+
+  # Answers for one model; records the order of the requests in @asked.
+  def stub_model(model, status: 200, body: nil, content: nil)
+    @asked ||= []
+    body ||= { choices: [ { message: { content: content.is_a?(String) ? content : content.to_json } } ] }.to_json
+    stub_request(:post, ENDPOINT).with { |req| JSON.parse(req.body)["model"] == model }.to_return do
+      @asked << model
+      yield if block_given?
+      { status: status, body: body }
+    end
+  end
+
+  def with_models(primary, fallbacks, &)
+    with_env("OPENROUTER_MODEL" => primary, "OPENROUTER_FALLBACK_MODELS" => fallbacks, &)
+  end
+
+  def with_env(values)
+    previous = values.keys.index_with { |key| ENV[key] }
+    ENV.update(values)
+    yield
+  ensure
+    ENV.update(previous)
+  end
 
   def stub_moonshot(body:, usage: nil)
     payload = { choices: [ { message: { content: body.to_json } } ] }

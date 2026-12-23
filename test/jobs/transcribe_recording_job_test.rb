@@ -1,8 +1,12 @@
 require "test_helper"
+require_relative "../support/ntfy_push_helper"
 
 class TranscribeRecordingJobTest < ActiveJob::TestCase
+  include NtfyPushHelper
+
   setup do
     @call = calls(:screening)
+    @call.tenant.update!(admin_locale: "it")
     @call.update!(recording_url: "https://api.telnyx.com/v2/recordings/abc/download.wav")
     @whisper_url = "#{ENV['WHISPER_API_URL']}/v1/audio/transcriptions"
     @ntfy_url = ENV["NTFY_URL"]
@@ -134,42 +138,151 @@ class TranscribeRecordingJobTest < ActiveJob::TestCase
     perform_enqueued_jobs { TranscribeRecordingJob.perform_later(@call.id) }
 
     assert_requested :post, "https://ntfy.example.test/tenant-topic" do |req|
-      req.headers["Actions"].to_s.include?("/whitelist")
+      req.headers["Actions"].to_s.include?("/policy/allow") &&
+        req.headers["Click"].to_s.end_with?("/admin/calls/#{@call.id}")
     end
     assert_not_requested :post, @ntfy_url # NOT the ENV default
   ensure
     FileUtils.rm_f(StoragePaths::RECORDINGS.join("#{@call.call_sid}.wav").to_s)
   end
 
+  test "a saved contact's message is announced by name, without any verdict" do
+    @call.contact.update!(name: "Mario Rossi")
+    @call.update!(duration_seconds: 12, routing: { "disposition" => "ring", "basis" => "contact", "ring" => "no_answer" },
+                  external_lookup_meta: { "contact_id" => 7, "via" => "own", "name" => "Mario Rossi" },
+                  ai_classification: { "classification" => "legit", "confidence" => 0.9 })
+    push = transcribe("Ci vediamo domani")
+
+    assert_equal "📨 Mario Rossi ha lasciato un messaggio (12 s)", push_title(push)
+    assert_equal [ "Da: +393331111111", "Il telefono ha squillato, ma non ha risposto nessuno.",
+                   "«Ci vediamo domani»" ], push_lines(push)
+    assert_equal [ "Richiama", "WhatsApp", "Filtra" ], button_labels(push)
+  end
+
+  test "a stranger's message after the open mode says why they got through" do
+    @call.update!(routing: { "disposition" => "ring", "basis" => "mode", "mode" => "open", "ring" => "no_answer" })
+    push = transcribe("Sono il corriere")
+
+    assert_equal "📨 +393331111111 ha lasciato un messaggio", push_title(push)
+    assert_equal [ "Da: +393331111111", "Cellulare",
+                   "Non è tra i tuoi contatti: è passato perché aspettavi una chiamata.",
+                   "Il telefono ha squillato, ma non ha risposto nessuno.",
+                   "«Sono il corriere»" ], push_lines(push)
+  end
+
+  test "a recording without words is a missed call, not a message" do
+    @call.contact.update!(name: "Mario Rossi")
+    @call.update!(duration_seconds: 1, routing: { "disposition" => "ring", "basis" => "contact", "ring" => "no_answer" },
+                  external_lookup_meta: { "contact_id" => 7, "via" => "own", "name" => "Mario Rossi" })
+    push = transcribe(" ")
+
+    assert_equal "unknown", @call.reload.status
+    assert_equal "📞 Chiamata persa: Mario Rossi", push_title(push)
+    assert_equal [ "Da: +393331111111", "Il telefono ha squillato, ma non ha risposto nessuno.",
+                   "Non ha lasciato un messaggio." ], push_lines(push)
+  end
+
+  test "a stranger who stays silent after the beep is a missed call too" do
+    @call.update!(routing: { "disposition" => "voicemail", "basis" => "mode", "mode" => "open", "ring_skip" => "already_rang" })
+    push = transcribe("")
+
+    assert_equal "📞 Chiamata persa: +393331111111", push_title(push)
+    assert_equal "Non ha lasciato un messaggio.", push_lines(push).last
+  end
+
+  test "a push ntfy refused is sent again, with the words" do
+    @call.update!(routing: { "disposition" => "voicemail", "basis" => "contact" })
+    stub_request(:get, @call.recording_url).to_return(status: 200, body: "FAKE_WAV")
+    stub_request(:post, @whisper_url).to_return(status: 200, body: { text: "Richiamami" }.to_json)
+    answers = [ 503, 200 ]
+    bodies = []
+    stub_request(:post, @ntfy_url).to_return do |request|
+      bodies << request.body.dup.force_encoding("UTF-8")
+      { status: answers.shift }
+    end
+
+    perform_enqueued_jobs { TranscribeRecordingJob.perform_later(@call.id) }
+
+    assert_equal 2, bodies.size
+    assert_includes bodies.last, "«Richiamami»"
+    assert_not_nil @call.reload.notified_at
+  ensure
+    FileUtils.rm_f(StoragePaths::RECORDINGS.join("#{@call.call_sid}.wav").to_s)
+  end
+
+  test "a call blocked in the meantime stays spam and is not announced" do
+    @call.update!(status: :spam)
+    stub_request(:get, @call.recording_url).to_return(status: 200, body: "FAKE_WAV")
+    stub_request(:post, @whisper_url).to_return(status: 200, body: { text: "Compra subito" }.to_json)
+
+    assert_no_enqueued_jobs(only: NotifyJob) { TranscribeRecordingJob.new.perform(@call.id) }
+
+    assert_equal "spam", @call.reload.status
+    assert_equal "Compra subito", @call.voicemail_transcript
+  ensure
+    FileUtils.rm_f(StoragePaths::RECORDINGS.join("#{@call.call_sid}.wav").to_s)
+  end
+
+  test "report_failure says whose message was lost when there is no audio" do
+    pushes = capture_pushes
+
+    perform_enqueued_jobs do
+      TranscribeRecordingJob.report_failure(@call.id, RecordingDownloader::TransientError.new("gone"))
+    end
+
+    push = pushes.sole
+    assert_equal "failed", @call.reload.status
+    assert_equal "⚠️ Messaggio perso: +393331111111", push_title(push)
+    assert push.headers["Click"].end_with?("/admin/calls/#{@call.id}")
+  end
+
+  test "a completed voicemail whose audio never arrived is reported as lost, not as a message" do
+    @call.update!(status: :completed)
+    pushes = capture_pushes
+
+    perform_enqueued_jobs do
+      TranscribeRecordingJob.report_failure(@call.id, RecordingDownloader::TransientError.new("gone"))
+    end
+
+    assert_equal "⚠️ Messaggio perso: +393331111111", push_title(pushes.sole)
+  end
+
   test "report_failure degrades to :voicemail with a listen-in-app push when audio was downloaded" do
     @call.update!(recording_local_path: StoragePaths::RECORDINGS.join("x.wav").to_s, notified_at: nil)
     stub_request(:post, @ntfy_url).to_return(status: 200)
 
-    TranscribeRecordingJob.report_failure(@call.id, WhisperClient::TransportError.new("whisper down"))
+    perform_enqueued_jobs do
+      TranscribeRecordingJob.report_failure(@call.id, WhisperClient::TransportError.new("whisper down"))
+    end
 
     assert_equal "voicemail", @call.reload.status
     assert_requested :post, @ntfy_url do |req|
-      req.headers["Title"].to_s.include?("Messaggio vocale") &&
+      req.headers["Title"].to_s.include?("ha lasciato un messaggio") &&
         req.body.to_s.include?("ascolta la registrazione")
     end
-  end
-
-  test "report_failure releases the notified_at claim when the push fails" do
-    @call.update!(recording_local_path: StoragePaths::RECORDINGS.join("x.wav").to_s, notified_at: nil)
-    stub_request(:post, @ntfy_url).to_return(status: 503, body: "boom")
-
-    TranscribeRecordingJob.report_failure(@call.id, WhisperClient::TransportError.new("whisper down"))
-
-    assert_equal "voicemail", @call.reload.status
-    assert_nil @call.notified_at, "claim must be released so a later attempt can re-alert"
   end
 
   test "report_failure does not double-alert a call that was already notified" do
     @call.update!(notified_at: 5.minutes.ago)
     stub_request(:post, @ntfy_url).to_return(status: 200)
 
-    TranscribeRecordingJob.report_failure(@call.id, WhisperClient::TransportError.new("whisper down"))
+    perform_enqueued_jobs do
+      TranscribeRecordingJob.report_failure(@call.id, WhisperClient::TransportError.new("whisper down"))
+    end
 
     assert_not_requested :post, @ntfy_url
+  end
+
+  private
+
+  # Runs the job on a recording that says `text` and returns its push.
+  def transcribe(text)
+    stub_request(:get, @call.recording_url).to_return(status: 200, body: "FAKE_WAV")
+    stub_request(:post, @whisper_url).to_return(status: 200, body: { text: text }.to_json)
+    pushes = capture_pushes
+    perform_enqueued_jobs { TranscribeRecordingJob.perform_later(@call.id) }
+    pushes.sole
+  ensure
+    FileUtils.rm_f(StoragePaths::RECORDINGS.join("#{@call.call_sid}.wav").to_s)
   end
 end

@@ -1,6 +1,22 @@
 class SpamClassifier
   ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
   DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+  # Free models are withdrawn without notice; these answer when the first fails.
+  DEFAULT_FALLBACK_MODELS = %w[
+    nvidia/nemotron-3.5-super-vl:free
+    particle-ai/particle-1:free
+    z-ai/glm-5.3:free
+  ].freeze
+  MAX_MODELS = 4
+  # Seconds. A caller's push waits for the verdict, so all attempts share one
+  # budget and one slow model cannot use it up.
+  TOTAL_BUDGET = 45
+  ATTEMPT_LIMIT = 20
+  # Answers another model may do better on: 400 is also "not a valid model ID",
+  # 403 also a model's moderation refusing the text. A bad key (401) fails the
+  # same way everywhere.
+  NEXT_MODEL_STATUSES = [ 400, 402, 403, 404, 408, 429, 500..599 ].freeze
+  CLASSIFICATIONS = %w[spam legit uncertain].freeze
   MAX_TRANSCRIPT_LEN = 2000
   CONTROL_CHARS = /[\x00-\x08\x0B\x0C\x0E-\x1F]/
   # What the caller said about themselves. These leave the app (railsdav builds
@@ -17,6 +33,14 @@ class SpamClassifier
   ].freeze
   SURROUNDING_NON_WORD = /\A[^\p{L}\p{N}]+|[^\p{L}\p{N}]+\z/
 
+  # This model gave no verdict; the next one may.
+  class NoVerdict < StandardError; end
+
+  def self.models
+    fallbacks = ENV["OPENROUTER_FALLBACK_MODELS"].presence&.split(",")&.map(&:strip) || DEFAULT_FALLBACK_MODELS
+    [ ENV.fetch("OPENROUTER_MODEL", DEFAULT_MODEL), *fallbacks ].compact_blank.uniq.first(MAX_MODELS)
+  end
+
   # examples: operator-labeled prior calls for few-shot learning, as
   #   [{ transcript:, label: "spam"|"legit" }] — injected as prior turns so the
   #   classifier learns this tenant's corrections (P2-2).
@@ -31,34 +55,19 @@ class SpamClassifier
   end
 
   def classify
-    response = HTTParty.post(ENDPOINT,
-      headers: {
-        "Authorization" => "Bearer #{ENV["OPENROUTER_API_KEY"]}",
-        "Content-Type" => "application/json",
-        "X-Request-ID" => Current.request_id.to_s,
-        "HTTP-Referer" => ENV["APP_DOMAIN"].presence || "https://github.com/nicolasacchi/callscreen",
-        "X-Title" => "callscreen"
-      },
-      body: {
-        model: ENV.fetch("OPENROUTER_MODEL", DEFAULT_MODEL),
-        messages: messages,
-        max_tokens: 400,
-        temperature: 0,
-        response_format: { type: "json_object" }
-      }.to_json,
-      timeout: 15
-    )
+    return uncertain("OPENROUTER_API_KEY is not set") if ENV["OPENROUTER_API_KEY"].blank?
 
-    unless response.success?
-      # Status only: an error body can echo the request, transcript included.
-      Rails.logger.error("SpamClassifier: OpenRouter answered HTTP #{response.code}")
-      return uncertain("HTTP #{response.code}")
+    deadline = monotonic_now + TOTAL_BUDGET
+    reason = nil
+    self.class.models.each do |model|
+      remaining = deadline - monotonic_now
+      break unless remaining.positive?
+      return ask(model, limit: [ remaining, ATTEMPT_LIMIT ].min)
+    rescue NoVerdict => e
+      Rails.logger.error("SpamClassifier: #{model}: #{e.message}")
+      reason = e.message
     end
-
-    parse_response(response)
-  rescue Net::OpenTimeout, Net::ReadTimeout => e
-    Rails.logger.error("SpamClassifier timeout: #{e.message}")
-    uncertain("LLM timeout")
+    uncertain(reason)
   rescue => e
     # An unexpected classifier error degrades a real caller to "uncertain"
     # silently — surface it (with the message) so a persistent breakage (bad
@@ -69,6 +78,45 @@ class SpamClassifier
   end
 
   private
+
+  def monotonic_now
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  end
+
+  def ask(model, limit:)
+    # HTTParty's own timeout restarts with every chunk received; this one
+    # bounds the whole request.
+    response = Timeout.timeout(limit) { request(model) }
+    return parse_response(response, model) if response.success?
+
+    # Status only: an error body can echo the request, transcript included.
+    reason = "HTTP #{response.code}"
+    raise NoVerdict, reason if NEXT_MODEL_STATUSES.any? { |status| status === response.code }
+    Rails.logger.error("SpamClassifier: #{model}: #{reason}")
+    uncertain(reason)
+  rescue Timeout::Error
+    raise NoVerdict, "LLM timeout"
+  end
+
+  def request(model)
+    HTTParty.post(ENDPOINT,
+      headers: {
+        "Authorization" => "Bearer #{ENV["OPENROUTER_API_KEY"]}",
+        "Content-Type" => "application/json",
+        "X-Request-ID" => Current.request_id.to_s,
+        "HTTP-Referer" => ENV["APP_DOMAIN"].presence || "https://github.com/nicolasacchi/callscreen",
+        "X-Title" => "callscreen"
+      },
+      body: {
+        model: model,
+        messages: messages,
+        # Room for models that reason before answering: they use 200-550.
+        max_tokens: 1000,
+        temperature: 0,
+        response_format: { type: "json_object" }
+      }.to_json
+    )
+  end
 
   def messages
     msgs = [ { role: "system", content: system_prompt } ]
@@ -145,13 +193,14 @@ class SpamClassifier
     prompt
   end
 
-  def parse_response(response)
+  def parse_response(response, model)
     body = JSON.parse(response.body)
     # A reply cut at the token limit is half a JSON object; name it, so it is
     # not mistaken for a model that answered garbage.
-    return uncertain("LLM reply truncated") if body.dig("choices", 0, "finish_reason") == "length"
+    raise NoVerdict, "LLM reply truncated" if body.dig("choices", 0, "finish_reason") == "length"
     content = body.dig("choices", 0, "message", "content")
     result = JSON.parse(content.to_s)
+    raise NoVerdict, "LLM reply without a valid verdict" unless valid_verdict?(result)
     out = result.slice("classification", "confidence", "reason", "summary").transform_values do |v|
       v.is_a?(String) ? v.first(500) : v
     end
@@ -161,10 +210,17 @@ class SpamClassifier
     end
     out["tokens_in"]  = body.dig("usage", "prompt_tokens")
     out["tokens_out"] = body.dig("usage", "completion_tokens")
+    out["model"] = model
     out
-  rescue JSON::ParserError => e
-    Rails.logger.error("SpamClassifier JSON parse error: #{e.class}")
-    uncertain("Failed to parse LLM response")
+  rescue JSON::ParserError, TypeError
+    # TypeError: valid JSON of another shape, which #dig cannot walk.
+    raise NoVerdict, "Failed to parse LLM response"
+  end
+
+  def valid_verdict?(result)
+    return false unless result.is_a?(Hash) && CLASSIFICATIONS.include?(result["classification"])
+    confidence = result["confidence"]
+    confidence.is_a?(Numeric) && confidence.between?(0, 1)
   end
 
   # Control characters become spaces (not nothing) so "Mario\r\nRossi" stays two

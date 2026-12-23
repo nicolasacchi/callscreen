@@ -1,5 +1,7 @@
 module Admin
   class CallsController < BaseController
+    include SetsCallPolicy
+
     def index
       scope = viewing_tenant.calls.recent.includes(:contact)
       scope = scope.where(status: params[:status]) if params[:status].present?
@@ -17,6 +19,7 @@ module Admin
 
     def show
       @call = viewing_tenant.calls.find(params[:id])
+      @call_policy = CurrentCallPolicy.for(tenant: viewing_tenant, phone: @call.from_number)
     end
 
     def mark_spam
@@ -34,30 +37,28 @@ module Admin
       redirect_to admin_call_path(call), notice: t("admin.calls.flash.marked_legit")
     end
 
-    def block_number
+    def call_policy
       call = viewing_tenant.calls.find(params[:id])
-      return redirect_to(admin_call_path(call), alert: t("admin.calls.flash.unlistable")) unless call.listable_number?
-      contact = viewing_tenant.contacts.find_or_create_by!(phone: call.from_number)
-      contact.update!(blacklisted: true, whitelisted: false)
-      call.update!(status: :spam)
-      audit("block_number", call, contact_id: contact.id, from: call.from_number)
-      ReportSpamGloballyJob.maybe_enqueue(call) # opt-in cross-tenant share (P2-7)
-      redirect_to admin_call_path(call), notice: t("admin.calls.flash.blocked")
-    end
-
-    # Mark this caller as trusted: future calls from this number bypass the
-    # screening flow entirely and are dialed straight to the tenant's
-    # forward_back_number.
-    def whitelist_number
-      call = viewing_tenant.calls.find(params[:id])
-      return redirect_to(admin_call_path(call), alert: t("admin.calls.flash.unlistable")) unless call.listable_number?
-      contact = viewing_tenant.contacts.find_or_create_by!(phone: call.from_number)
-      contact.update!(whitelisted: true, blacklisted: false)
-      audit("whitelist_number", call, contact_id: contact.id, from: call.from_number)
-      redirect_to admin_call_path(call), notice: t("admin.calls.flash.trusted", number: call.from_number)
+      result = set_call_policy(call.from_number)
+      record_verdict(call, result.contact) if result.ok?
+      redirect_to admin_call_path(call), **call_policy_flash(result)
     end
 
     private
+
+    # Blocking or letting through somebody from a call also says what that call
+    # was; ClassifierFeedback learns from these entries.
+    def record_verdict(call, contact)
+      case params[:policy]
+      when "block"
+        EndUnscreenedCall.call(call)
+        call.update!(status: :spam)
+        audit("block_number", call, contact_id: contact.id, from: call.from_number)
+        ReportSpamGloballyJob.maybe_enqueue(call) # opt-in cross-tenant share (P2-7)
+      when "allow"
+        audit("whitelist_number", call, contact_id: contact.id, from: call.from_number)
+      end
+    end
 
     def audit(action_name, subject, metadata = {})
       AuditLog.record(action: action_name, subject: subject,

@@ -14,7 +14,9 @@ class TelnyxController < ApplicationController
   #   2. Tenant.find_by(mobile_number: SipHeadersParser.original_called_number(...))
   #   3. Tenant.default (fallback; call is flagged unattributed)
   #
-  # Screening flow (Voice API does NOT support transcription on
+  # CallPolicy then decides between rejecting the call and one of three flows.
+  #
+  # Screening (Voice API does NOT support transcription on
   # gather_using_audio — only DTMF — so we capture caller speech via
   # record_start and transcribe with Whisper post-hoc):
   #
@@ -24,14 +26,40 @@ class TelnyxController < ApplicationController
   #   call.recording.saved → goodbye + ScreeningJob    state=hanging_up_after_speak
   #   ScreeningJob → Whisper → SpamClassifier → finalize
   #   call.hangup → mark done
+  #
+  # Ring (the caller's leg stays unanswered while the operator's phone rings):
+  #
+  #   call.initiated → transfer                        state=transfer_dialing
+  #   call.answered of the DIALLED leg, or call.bridged
+  #     → they are talking                             state=bridged
+  #   call.hangup of the DIALLED leg while still transfer_dialing
+  #     → nobody answered → voicemail
+  #
+  # Voicemail (nothing can be played before the caller's leg is answered):
+  #
+  #   answer                                           state=voicemail_answering
+  #   call.answered → playback_start(prompt)           state=voicemail_prompt_playing
+  #   call.playback.ended → record_start with a beep   state=recording
+  #   call.recording.saved → hangup + TranscribeRecordingJob   state=done
 
   CALL_CONTROL_ID_FORMAT = /\A[A-Za-z0-9_:=\-]{1,256}\z/
   SCREENING_RECORDING_MAX_SECS = 30
+  RECORDING_FORMAT = "wav"
   # Stop recording after this many seconds of silence. Lets a caller who
   # said "Sono Mario, chiamo per la cena" finish + pause + get hung up
   # in ~8s instead of waiting the full max_length=30s timeout. Default when
   # the tenant's screening_speech_timeout is "auto"/blank.
   SCREENING_SILENCE_TIMEOUT_SECS = 3
+  # Longer than for screening: people pause while leaving a message.
+  VOICEMAIL_SILENCE_TIMEOUT_SECS = 6
+  VOICEMAIL_MAX_SECS = 120
+
+  # Must stay below the operator's carrier no-answer time (20-25 s in Italy).
+  RING_TIMEOUT_SECS = 15
+  # How long after it started a ringing call can still come back to us diverted.
+  RING_LOOP_WINDOW = 60.seconds
+  # Tags the leg a transfer dials, which has no Call row of its own.
+  RING_CLIENT_STATE = /\Aring:(\d+)\z/
 
   skip_before_action :verify_authenticity_token
   before_action :verify_telnyx_request
@@ -47,6 +75,7 @@ class TelnyxController < ApplicationController
     when "call.initiated"          then handle_initiated(payload)
     when "call.answered"           then handle_answered(payload)
     when "call.recording.saved"    then handle_recording_saved(payload)
+    when "call.recording.error"    then handle_recording_error(payload)
     when "call.playback.ended", "call.speak.ended"
                                    then handle_playback_or_speak_ended(payload)
     when "call.bridged"            then handle_bridged(payload)
@@ -100,7 +129,16 @@ class TelnyxController < ApplicationController
     tenant = resolve_tenant(to: to, sip_headers: sip_headers)
     return if synthetic_tenant_slug && tenant&.slug != synthetic_tenant_slug
 
-    external = RailsdavContactsClient.lookup(from, username: tenant.railsdav_username)
+    if ringing_call_came_back?(from: from, to: to, sip_headers: sip_headers)
+      # Rejecting it ends the leg we dialled, which sends the original caller
+      # to voicemail (handle_hangup).
+      Rails.logger.info("TelnyxController: ringing phone diverted the call back to us ccid=#{ccid}; rejecting")
+      cc_client.reject(ccid)
+      return
+    end
+
+    plan = ForwardPlan.for(tenant: tenant, sip_headers: sip_headers, from: from)
+    external = RailsdavContactsClient.lookup_for(tenant, from)
 
     contact = tenant.contacts.find_or_initialize_by(phone: from)
     contact.last_called_at = Time.current
@@ -113,6 +151,14 @@ class TelnyxController < ApplicationController
     if external.matched? && !external.auto_caller? && external.name.present? && external.name != contact.name
       contact.name = external.name
     end
+    # The address book decides for a contact its owner saved. The local flags are
+    # a copy of that decision, used when railsdav cannot be reached. An "allow"
+    # that is only the book's default is not copied: it says nothing about this
+    # person and must not outlive the contact or bypass the quiet hours.
+    if external.decides? && external.policy.present?
+      contact.whitelisted = external.policy == "allow" && external.policy_source != "addressbook"
+      contact.blacklisted = external.policy == "block"
+    end
 
     # Decide accept/block via the CallPolicy ladder BEFORE persisting the Call
     # row, so the count of recent calls excludes the in-flight one and the
@@ -121,7 +167,8 @@ class TelnyxController < ApplicationController
     # accepted: the limiter is a burst damper, not a hard quota.) Keeping the
     # decision pure (no side effects) makes the "who gets through" rules
     # independently testable; the controller owns the side effects below.
-    decision = CallPolicy.decide(contact: contact, tenant: tenant, external: external, from: from)
+    mode = tenant.current_call_mode(at: e2e_injected_time || Time.current)
+    decision = CallPolicy.decide(contact: contact, tenant: tenant, external: external, from: from, mode: mode)
 
     # A rejected call from an unknown number does not earn a Contact row:
     # blacklist hits already have their operator-curated Contact, and rule /
@@ -148,42 +195,110 @@ class TelnyxController < ApplicationController
       attestation: extract_attestation(p),
       spam_global: external.spam_global?,
       external_lookup_meta: external_lookup_snapshot(external),
+      redirect_cause: SipHeadersParser.redirect_cause(sip_headers),
+      routing: routing_for(decision, plan, external: external, mode: mode),
       unattributed: tenant_unattributed?(tenant, to: to, sip_headers: sip_headers)
     )
 
     decision.rule&.increment!(:hit_count)
-    apply_decision(call, tenant, decision, ccid: ccid)
+    apply_decision(call, tenant, decision, plan, ccid: ccid)
   end
 
-  # Applies a CallPolicy::Decision: issue the configured spam response, forward
-  # an allowed caller, or answer-and-screen by default.
-  def apply_decision(call, tenant, decision, ccid:)
+  # Our own transfer returning: a phone we are ringing diverts to our number.
+  # Screening or ringing it again would loop. Looks at every tenant's calls: the
+  # returning one may resolve to a different tenant than the one it rings for.
+  #
+  # Telnyx shows the number that was called as the caller of a leg it transfers.
+  # Nobody calls a number from itself, so that is enough even when the ring is
+  # over by now (a late or repeated event). Any other number of ours can also be
+  # somebody's real caller ID, so it counts only while a phone rings. A network
+  # may pass on the original caller instead, or nobody; then the call must also
+  # be diverted from a phone that is ringing. A different person calling that
+  # phone while it rings is diverted from it too, and is a caller like any other.
+  def ringing_call_came_back?(from:, to:, sip_headers:)
+    return true if from.present? && from == PhoneNumberNormalizer.normalize(to)
+
+    ringing = reachable_calls.where(flow_state: "transfer_dialing", created_at: RING_LOOP_WINDOW.ago..)
+                             .includes(:tenant).to_a
+    return false if ringing.empty?
+    return true if our_numbers(ringing).include?(from)
+
+    diverting = SipHeadersParser.original_called_number(sip_headers)
+    return false if diverting.blank?
+
+    withheld = PhoneNumberNormalizer.e164(from).nil?
+    ringing.any? do |call|
+      target = ForwardPlan.for(tenant: call.tenant, sip_headers: nil, from: call.from_number).target
+      PhoneNumberNormalizer.normalize(target) == diverting && (withheld || from == call.from_number)
+    end
+  end
+
+  # The numbers people call us on: those of the ringing calls, plus the configured ones.
+  def our_numbers(ringing)
+    [ *ringing.map(&:to_number), *Tenant.where.not(dedicated_number: nil).pluck(:dedicated_number),
+      Setting.get("telnyx_phone_number") ].compact_blank.map { |number| PhoneNumberNormalizer.normalize(number) }
+  end
+
+  # What was decided and why, kept on the Call for the console and the pushes.
+  def routing_for(decision, plan, external:, mode:)
+    rings = decision.allow? && plan.ring?
+    disposition =
+      if rings then "ring"
+      elsif decision.allow? || decision.voicemail? then "voicemail"
+      elsif decision.answer? then "screen"
+      else "spam"
+      end
+    {
+      "disposition" => disposition,
+      "basis" => decision.basis,
+      "group" => (external.policy_group if decision.basis == "group"),
+      "mode" => (mode unless mode == "normal"),
+      "ring_skip" => (plan.skip if decision.allow?),
+      "ring" => ("ringing" if rings)
+    }.compact
+  end
+
+  # Applies a CallPolicy::Decision: issue the configured spam response, ring the
+  # operator, take a message, or answer-and-screen by default.
+  def apply_decision(call, tenant, decision, plan, ccid:)
     case decision.disposition
     when :spam
       apply_spam_response(call, tenant, ccid: ccid,
                           reason: decision.reason, source: decision.source,
                           force_silent: decision.force_silent, notify: decision.notify)
     when :allow
-      # The status hook would write the railsdav report job to the queue DB
-      # before the transfer command goes out; a ring-through must not wait on
-      # that write. Reported after, and only if the call is still legit (with
-      # no forward target it has become a voicemail recording).
-      call.skip_call_event = true
-      call.update!(status: :legit, flow_state: "transfer_dialing")
-      forward_or_record(call, tenant)
-      call.skip_call_event = false
-      RailsdavCallEventJob.maybe_enqueue(call)
+      plan.ring? ? ring_operator(call, plan.target) : send_to_voicemail(call)
+    when :voicemail
+      send_to_voicemail(call)
     when :answer
       call.update!(status: :screening, flow_state: "answered")
       cc_client.answer(ccid)
     end
   end
 
+  # Moves the call to `to` only if it is still in one of the `from` states, in
+  # one statement, so of several deliveries racing for the same step exactly one
+  # gets true. Skips Call's callbacks: a status change that railsdav must hear
+  # about is reported by the caller.
+  def claim(call, from:, to:, only: {}, **changes)
+    won = Call.where(id: call.id, flow_state: from, **only)
+              .update_all(changes.merge(flow_state: to, updated_at: Time.current)).positive?
+    call.reload if won
+    won
+  end
+
+  # The caller's leg was answered, or the leg a transfer dialled: that one has
+  # its own call_control_id, which matches no Call, and means the operator picked
+  # up.
   def handle_answered(payload)
     p   = payload.dig("data", "payload") || {}
     ccid = p["call_control_id"]
     call = reachable_calls.find_by(call_control_id: ccid)
-    return unless call
+    unless call
+      picked_up = call_behind_dialled_leg(p)
+      mark_picked_up(picked_up) if picked_up
+      return
+    end
 
     call.update!(answered_at: Time.current) if call.answered_at.nil?
 
@@ -191,10 +306,12 @@ class TelnyxController < ApplicationController
     when "answered"
       # Play the greeting. Caller speech will be captured by the
       # follow-up record_start that fires on call.playback.ended.
-      call.update!(flow_state: "screening_prompt_playing")
-      play_greeting(call)
-    when "transfer_dialing"
-      # Allow path triggered transfer immediately on initiated; nothing to do.
+      play_greeting(call) if claim(call, from: "answered", to: "screening_prompt_playing")
+    when "voicemail_answering"
+      if claim(call, from: "voicemail_answering", to: "voicemail_prompt_playing")
+        # With no prompt playing, no *.ended event will come to start the recording.
+        record_message(call) unless play_voicemail_prompt(call)[:ok]
+      end
     when "spam_disclose_playing"
       play_spam_response_audio(call, "spam_disclose")
     when "troll_playing"
@@ -219,17 +336,24 @@ class TelnyxController < ApplicationController
 
     case call.flow_state
     when "screening_prompt_playing"
+      # The caller hung up on the greeting: there is nobody left to record.
+      # The state stays put, so call.hangup reports the call as abandoned.
+      return if status == "call_hangup"
+
       # Greeting finished — start recording the caller's speech.
       # timeout_secs cuts the recording short on a few seconds of
       # silence; max_length is the hard cap for very talkative callers.
-      call.update!(flow_state: "screening_recording")
+      return unless claim(call, from: "screening_prompt_playing", to: "screening_recording")
       cc_client.record_start(call.call_control_id,
-        format: "wav",
+        format: RECORDING_FORMAT,
         channels: "single",
         max_length: SCREENING_RECORDING_MAX_SECS,
         timeout_secs: screening_silence_timeout(call.tenant),
         play_beep: false,
         trim: "trim-silence")
+    when "voicemail_prompt_playing"
+      # As above: call.hangup reports the caller who left during the prompt.
+      record_message(call) unless status == "call_hangup"
     when "hanging_up_after_speak"
       call.update!(flow_state: "done")
       cc_client.hangup(ccid)
@@ -253,6 +377,7 @@ class TelnyxController < ApplicationController
     # (rather than a nil-URL delivery winning and stranding ScreeningJob with
     # no recording to fetch).
     return if url.blank?
+    return if whole_call_recording?(p)
 
     attrs = { recording_url: url, duration_seconds: recording_duration(p) }
 
@@ -288,8 +413,8 @@ class TelnyxController < ApplicationController
         hang_up_now(call)
       end
     elsif Call.where(id: call.id, flow_state: "recording")
-              .update_all(attrs.merge(status: Call.statuses[:completed], flow_state: "done")).positive?
-      # Legacy whitelisted-voicemail path (greeting + record, no screening).
+              .update_all(attrs.merge(**status_unless_spam(call, :completed), flow_state: "done")).positive?
+      # Voicemail: a message without screening, so nothing to classify.
       TranscribeRecordingJob.perform_later(call.id)
       PersistRecordingJob.perform_later(call.id)
       cc_client.hangup(ccid)
@@ -317,31 +442,75 @@ class TelnyxController < ApplicationController
     end
   end
 
+  # Our recording failed, so recording.saved will never come and nothing else
+  # would end the call.
+  def handle_recording_error(payload)
+    call = reachable_calls.find_by(call_control_id: payload.dig("data", "payload", "call_control_id"))
+    return unless call && RECORDING_STATES.include?(call.flow_state)
+
+    finish_without_message(call, from: RECORDING_STATES)
+    hang_up_now(call)
+  end
+
   # A transfer connected. Move out of the transient transfer_dialing state into
   # "bridged" so the live operator conversation is never touched by the
   # stuck-call sweep — and, conversely, so a transfer that NEVER bridges (stays
   # transfer_dialing past the sweep cutoff) becomes sweepable instead of
   # stranding the caller in dead air.
+  #
+  # Both legs report the bridge.
   def handle_bridged(payload)
     p    = payload.dig("data", "payload") || {}
-    ccid = p["call_control_id"]
-    call = reachable_calls.find_by(call_control_id: ccid)
-    return unless call
-    return unless call.flow_state == "transfer_dialing"
+    call = reachable_calls.find_by(call_control_id: p["call_control_id"]) || call_behind_dialled_leg(p)
+    mark_picked_up(call) if call
+  end
 
-    # The allow path never answers the caller's leg itself, so the bridge is
-    # when billing starts; without it a forwarded call was priced at $0.
-    call.update!(flow_state: "bridged", answered_at: call.answered_at || Time.current)
+  # The operator and the caller are talking. Wins over a voicemail under way too:
+  # the transfer command can time out on our side and still connect, and events
+  # can arrive out of order.
+  def mark_picked_up(call)
+    # Ringing never answers the caller's leg itself, so this is when billing
+    # starts; without it a forwarded call was priced at $0.
+    changes = { to: "bridged", answered_at: call.answered_at || Time.current,
+                routing: call.routing_with_ring("answered"), **status_unless_spam(call, :legit) }
+    # In the order a call moves through these states, so none slips between.
+    unless claim(call, from: %w[transfer_dialing voicemail_answering voicemail_prompt_playing], **changes)
+      return unless claim(call, from: "recording", **changes)
+      # Not a message any more but a private conversation.
+      cc_client.record_stop(call.call_control_id)
+    end
+    RailsdavCallEventJob.maybe_enqueue(call)
+  end
+
+  # The owner can mark a call as spam while it is still going on; how it ends
+  # does not undo that.
+  def status_unless_spam(call, status)
+    call.spam? ? {} : { status: Call.statuses[status] }
+  end
+
+  # The Call whose transfer dialled the leg this event is about, or nil.
+  def call_behind_dialled_leg(payload)
+    call_id = Base64.strict_decode64(payload["client_state"].to_s)[RING_CLIENT_STATE, 1]
+    reachable_calls.find_by(id: call_id) if call_id
+  rescue ArgumentError
+    nil # not Base64, so not ours
   end
 
   def handle_hangup(payload)
     p    = payload.dig("data", "payload") || {}
     ccid = p["call_control_id"]
     call = reachable_calls.find_by(call_control_id: ccid)
-    return unless call
+    unless call
+      # The operator's phone did not answer (or was busy, or refused): the
+      # caller is still on the line, unanswered. After a conversation, or once
+      # the caller has gone, send_to_voicemail finds nothing to claim.
+      ringing = call_behind_dialled_leg(p)
+      send_to_voicemail(ringing, routing: ringing.routing_with_ring("no_answer")) if ringing
+      return
+    end
 
     finalize_billing(call)
-    finalize_abandoned_screening(call)
+    finalize_abandoned_call(call)
 
     call.update!(flow_state: "done") unless call.flow_state == "done"
     if call.contact.present?
@@ -349,24 +518,39 @@ class TelnyxController < ApplicationController
     end
   end
 
-  # Flow states reached in screening BEFORE record_start fires. A hangup here
-  # means the caller dropped during/before the screening prompt, so no recording
-  # will ever arrive (vs "screening_recording", where a recording.saved may still
+  # Flow states reached BEFORE record_start fires. A hangup here means the
+  # caller dropped during/before the prompt, so no recording will ever arrive
+  # (vs "screening_recording" and "recording", where a recording.saved may still
   # be in flight — those are left to ReconcileStuckScreeningsJob after a grace
   # period so a real recording wins the race).
-  ABANDONED_BEFORE_RECORDING = %w[answered screening_prompt_playing].freeze
+  ABANDONED_BEFORE_RECORDING = %w[
+    answered screening_prompt_playing voicemail_answering voicemail_prompt_playing
+  ].freeze
+  RECORDING_STATES = %w[screening_recording recording].freeze
 
-  # Caller hung up during screening without leaving a recording — finalize to
-  # :unknown and notify so the operator still sees the missed inbound call,
-  # instead of stranding it at status :screening forever with no push.
-  def finalize_abandoned_screening(call)
-    return unless call.status == "screening"
-    return unless call.notified_at.nil?
-    return if call.recording_url.present?
-    return unless ABANDONED_BEFORE_RECORDING.include?(call.flow_state)
+  def finalize_abandoned_call(call)
+    # Gone while the operator's phone was ringing: that phone shows the missed
+    # call, and the push for it went out when it started ringing, unless that
+    # failed. Tried first because a call only ever moves from ringing to
+    # voicemail, not back.
+    if claim(call, from: "transfer_dialing", to: "done",
+                   routing: call.routing_with_ring("no_answer"), **status_unless_spam(call, :unknown))
+      NotifyJob.perform_later(call.id) if call.ring_push_failed? && !call.spam?
+      RailsdavCallEventJob.maybe_enqueue(call)
+    else
+      finish_without_message(call, from: ABANDONED_BEFORE_RECORDING)
+    end
+  end
 
-    call.update!(status: :unknown)
+  # The call leaves nothing to listen to — finalize to :unknown and notify so
+  # the operator still sees the missed inbound call, instead of stranding it at
+  # status :screening or :recording forever with no push.
+  def finish_without_message(call, from:)
+    return unless claim(call, from: from, to: "done",
+                              only: { status: %w[screening recording], notified_at: nil, recording_url: nil },
+                              status: Call.statuses[:unknown])
     NotifyJob.perform_later(call.id)
+    RailsdavCallEventJob.maybe_enqueue(call)
   end
 
   # Captures hung_up_at and derives billable_seconds + telnyx_cost_usd
@@ -427,13 +611,21 @@ class TelnyxController < ApplicationController
   # Play a pre-rendered WAV if we have one, else fall back to Telnyx TTS
   # (alice) with the given text. Single home for the four play_* helpers'
   # identical playback-or-speak tail (CQ-8).
-  # No audio started means no *.ended event will ever arrive to hang up on:
+  # No audio or recording started means no event will ever arrive to hang up on:
   # close the leg now instead of leaving the caller in silence until the sweep.
   def hang_up_now(call)
     cc_client.hangup(call.call_control_id)
     call.update_columns(flow_state: "done", updated_at: Time.current)
   rescue StandardError => e
     Rails.logger.error("hangup after failed audio failed for call #{call.id}: #{e.class}: #{e.message}")
+  end
+
+  # Telnyx can record every call by itself, from answer to hangup (a setting of
+  # the number or connection), and announces that file with the same event as
+  # ours. It contains our greeting, which would be transcribed as the caller's
+  # words. The format tells them apart: Telnyx saves its own as mp3.
+  def whole_call_recording?(payload)
+    payload["format"].present? && payload["format"] != RECORDING_FORMAT
   end
 
   # Telnyx sends the recording's start and end, not its length; only the
@@ -617,7 +809,10 @@ class TelnyxController < ApplicationController
       "via" => external.via,
       "origin" => external.origin,
       "family_member" => external.family_member,
-      "name" => external.name
+      "name" => external.name,
+      "policy_source" => external.policy_source,
+      "policy_group" => external.policy_group,
+      "contact_url" => external.contact_url
     }.compact
   end
 
@@ -664,39 +859,80 @@ class TelnyxController < ApplicationController
     (Integer(raw, exception: false) || SCREENING_SILENCE_TIMEOUT_SECS).clamp(1, 60)
   end
 
-  def start_voicemail(call)
-    # Used by the legacy whitelisted-voicemail path (no screening).
-    tenant = call.tenant
-    lang  = caller_language(call)
-    voice = VoiceSelector.for_call!(call)
-    audio = GreetingAudioResolver.url(tenant: tenant, slug: "voicemail_prompt", voice: voice, language: lang)
-    play_audio_or_speak(call, audio_url: audio, fallback_text: phrase_text("voicemail_prompt", lang, tenant), lang: lang)
-    cc_client.record_start(call.call_control_id,
-      max_length: tenant.max_recording_seconds || 120,
-      play_beep: true)
-    call.update!(flow_state: "recording", status: :recording)
-  end
+  # === Ring, no answer, voicemail ===
 
-  def forward_or_record(call, tenant)
-    # FORWARD_NUMBER is the operator's phone: last resort, for a tenant with no
-    # number of its own.
-    target = tenant.forward_back_number.presence || tenant.mobile_number.presence || ENV["FORWARD_NUMBER"]
-    return start_voicemail(call) if target.blank?
-
-    # Only commit to transfer_dialing once Telnyx accepts the transfer. The
-    # stuck-call sweep deliberately skips transfer_dialing (a bridged leg fires
-    # no events), so a silently-failed transfer left in that state would strand
-    # the caller in indefinite dead air. On failure, fall back to voicemail so
-    # they can still leave a message.
-    if cc_client.transfer(call.call_control_id, to: target, timeout_secs: 15)[:ok]
-      call.update!(flow_state: "transfer_dialing")
+  def ring_operator(call, target)
+    # Before the command, not after: the dialled leg can hang up, or be diverted
+    # back to us, before Telnyx has even answered this request. Not reported to
+    # railsdav yet: whether anybody answers decides what there is to report.
+    claim(call, from: "initiated", to: "transfer_dialing", status: Call.statuses[:legit])
+    transfer = cc_client.transfer(call.call_control_id, to: target, timeout_secs: RING_TIMEOUT_SECS,
+                                                        target_leg_client_state: "ring:#{call.id}")
+    if transfer[:ok]
+      note_failed_ring_push(call) unless RingNotifier.push(call)
     else
       Rails.logger.warn("transfer failed for call #{call.id}; falling back to voicemail")
       Sentry.capture_message("Call transfer command failed; fell back to voicemail (call #{call.id})") if defined?(Sentry)
-      start_voicemail(call)
+      voicemail = call.routing.except("ring").merge("disposition" => "voicemail")
+      send_to_voicemail(call, routing: voicemail) || report_unannounced(call, routing: voicemail)
     end
   end
 
+  # Nobody was told who is calling. If the caller gives up while it rings, the
+  # missed-call push makes up for it: later (finalize_abandoned_call), or here
+  # when they were gone before the push had failed.
+  def note_failed_ring_push(call)
+    return if claim(call, from: "transfer_dialing", to: "transfer_dialing",
+                          routing: call.routing.merge("ring_push" => "failed"))
+
+    report_unannounced(call)
+  end
+
+  # The caller had already gone when the phone could not be rung, or when the
+  # push for the ring failed: handle_hangup took it for a ring the owner saw.
+  def report_unannounced(call, routing: nil)
+    call.reload
+    return unless call.unknown? && call.notified_at.nil?
+    call.update!(routing: routing) if routing
+    NotifyJob.perform_later(call.id)
+  end
+
+  # Status :recording from here on: if the call is lost before a message exists,
+  # ReconcileStuckScreeningsJob finds it by that status and reports it.
+  def send_to_voicemail(call, routing: call.routing)
+    # Marked as spam while it rang: no message from this caller either.
+    if call.spam?
+      hang_up_now(call) if claim(call, from: "transfer_dialing", to: "done", routing: routing)
+      return
+    end
+    return unless claim(call, from: %w[initiated transfer_dialing], to: "voicemail_answering",
+                              status: Call.statuses[:recording], routing: routing)
+    cc_client.answer(call.call_control_id)
+  end
+
+  def play_voicemail_prompt(call)
+    lang  = caller_language(call)
+    voice = VoiceSelector.for_call!(call)
+    audio = GreetingAudioResolver.url(tenant: call.tenant, slug: "voicemail_prompt", voice: voice, language: lang)
+    play_audio_or_speak(call, audio_url: audio,
+                        fallback_text: phrase_text("voicemail_prompt", lang, call.tenant), lang: lang)
+  rescue StandardError => e
+    # Typically a locked database while picking the voice. The message matters
+    # more than the prompt.
+    Rails.logger.error("voicemail prompt failed for call #{call.id}: #{e.class}: #{e.message}")
+    Sentry.capture_exception(e) if defined?(Sentry)
+    { ok: false }
+  end
+
+  def record_message(call)
+    return unless claim(call, from: "voicemail_prompt_playing", to: "recording")
+    recording = cc_client.record_start(call.call_control_id,
+      format: RECORDING_FORMAT,
+      max_length: call.tenant.max_recording_seconds || VOICEMAIL_MAX_SECS,
+      timeout_secs: VOICEMAIL_SILENCE_TIMEOUT_SECS,
+      play_beep: true)
+    hang_up_now(call) unless recording[:ok]
+  end
 
   def cc_client
     @cc_client ||= CallControlClient.new

@@ -39,174 +39,111 @@ class NotifyJob < ApplicationJob
   private
 
   def send_notification(call)
-    tenant        = call.tenant
-    ntfy_url      = tenant&.ntfy_url
-    ntfy_priority = tenant&.ntfy_priority
-    # Use contact_name in the title — falls back to the raw number when the
-    # contact has no name (or no matching contact). Body always includes the raw
-    # number so the operator sees both.
-    caller = call.contact_name
+    text = CallPushText.new(call)
 
     if call.spam?
-      NtfyNotifier.notify(
-        title: "📵 Spam: #{caller}", message: spam_message(call),
-        priority: "low", tags: [ "no_entry", "spam" ],
-        url: ntfy_url, tenant_priority: ntfy_priority, call: call
-      )
-    elsif call.status == "uncertain"
-      # Low-confidence spam: must NOT be presented as a clean high-priority legit
-      # call. Distinct title + default priority so the operator triages it.
-      NtfyNotifier.notify(
-        title: "⚠️ Incerto: #{caller}", message: uncertain_message(call),
-        priority: "default", tags: [ "phone", "question" ],
-        url: ntfy_url, tenant_priority: ntfy_priority, call: call
-      )
-    elsif call.status == "unknown" && call.recording_url.blank?
-      # Abandoned during screening: caller hung up before/while the screening
-      # prompt played, so no recording was ever captured. A low-priority
-      # missed-call alert (the operator still sees the inbound attempt).
-      NtfyNotifier.notify(
-        title: "📞 Chiamata persa: #{caller}", message: abandoned_message(call),
-        priority: "low", tags: [ "phone" ],
-        url: ntfy_url, tenant_priority: ntfy_priority, call: call
-      )
-    elsif call.status == "unknown"
-      # Recorded but silent: caller stayed on the line but said nothing
-      # classifiable (blank transcript). Worth a normal-priority heads-up.
-      NtfyNotifier.notify(
-        title: "❓ Sconosciuto: #{caller}", message: unknown_message(call),
-        priority: "default", tags: [ "phone", "question" ],
-        url: ntfy_url, tenant_priority: ntfy_priority, call: call
-      )
-    elsif %w[legit completed voicemail].include?(call.status)
-      NtfyNotifier.notify(
-        title: "📞 Da #{caller}", message: legit_message(call),
-        priority: "high", tags: [ "phone", call.status ],
-        url: ntfy_url, tenant_priority: ntfy_priority, call: call
-      )
+      push(text, :spam, spam_lines(text), priority: "low", tags: [ "no_entry", "spam" ])
+    elsif call.unknown? && (text.known_caller? || !text.screened? || call.recording_url.blank?)
+      # Nobody spoke to them and they left nothing. A stranger the assistant was
+      # still questioning is the least urgent kind.
+      priority = text.known_caller? || !text.screened? ? "default" : "low"
+      push(text, :missed, missed_lines(text), priority: priority, tags: [ "phone" ])
+    elsif call.unknown?
+      push(text, :silent, text.caller_lines << text.t(:said_nothing), priority: "default", tags: [ "phone", "question" ])
+    elsif recording_lost?(call)
+      push(text, :recording_lost, text.caller_lines << text.t(:recording_lost_line), priority: "high", tags: [ "warning" ])
+    elsif text.known_caller? || call.completed? || call.voicemail?
+      push(text, :left_message, message_lines(text), priority: "high", tags: [ "phone", call.status ])
+    elsif call.uncertain?
+      # Must not look like a clean, high-priority call.
+      push(text, :uncertain, uncertain_lines(text), priority: "default", tags: [ "phone", "question" ])
     else
-      # Defensive: an unexpected terminal status (e.g. initiated/screening
-      # reaching here via a bug) shouldn't be silently shown as a clean call.
-      Rails.logger.warn("NotifyJob: unexpected status #{call.status.inspect} for call #{call.id}")
-      Sentry.capture_message("NotifyJob unexpected status #{call.status}") if defined?(Sentry)
-      NtfyNotifier.notify(
-        title: "📞 Chiamata da #{caller}", message: legit_message(call),
-        priority: "high", tags: [ "phone" ],
-        url: ntfy_url, tenant_priority: ntfy_priority, call: call
-      )
+      unless call.legit?
+        Rails.logger.warn("NotifyJob: unexpected status #{call.status.inspect} for call #{call.id}")
+        Sentry.capture_message("NotifyJob unexpected status #{call.status}") if defined?(Sentry)
+      end
+      push(text, :spoke, spoke_lines(text), priority: "high", tags: [ "phone", call.status ])
     end
   end
 
-  def spam_message(call)
-    parts = []
-    parts << "Da: #{call.from_number}"
-    parts << call.ai_summary if call.ai_summary           # one-line TL;DR (P2-3)
-    parts << "«#{call.screening_transcript.strip}»" if call.screening_transcript.present?
-    tail = []
-    tail << "Motivo: #{call.ai_reason}" if call.ai_reason
-    tail << "Confidenza: #{call.confidence_pct}%" if call.confidence_pct
-    parts << "" if tail.any?
-    parts.concat(tail)
-    parts.join("\n").strip
+  def push(text, title, lines, priority:, tags:)
+    call = text.call
+    seconds = call.duration_seconds.to_i
+    title = :left_message_with_duration if title == :left_message && seconds.positive?
+    NtfyNotifier.notify(
+      title: text.t(title, caller: text.caller_name, seconds: seconds), message: lines.compact.join("\n").strip,
+      priority: priority, tags: tags,
+      url: call.tenant.ntfy_url, tenant_priority: call.tenant.ntfy_priority, call: call
+    )
   end
 
-  def uncertain_message(call)
-    parts = []
-    parts << "Da: #{call.from_number}"
-    parts.concat(identity_lines(call))
-    parts << call.ai_summary if call.ai_summary
-    parts << "«#{call.screening_transcript.strip}»" if call.screening_transcript.present?
-    parts << ""
-    if call.ai_classification&.dig("error")
-      # The classifier was unreachable or answered nothing usable: that is not
-      # a suspicion about the caller.
-      parts << "Classificazione AI non disponibile."
-      parts << "Motivo: #{call.ai_reason}" if call.ai_reason
+  def spam_lines(text)
+    call  = text.call
+    lines = text.caller_lines(identity: false) + spoken_lines(text)
+    lines << text.t(:auto_blocked, button: text.t("buttons.not_spam")) if text.auto_blocked?
+    return lines if text.known_caller?
+    verdict = [
+      (text.t(:reason, reason: call.ai_reason) if call.ai_reason),
+      (text.t(:confidence, percent: call.confidence_pct) if call.confidence_pct)
+    ].compact
+    verdict.any? ? lines.push("", *verdict) : lines
+  end
+
+  def missed_lines(text)
+    lines = text.caller_lines
+    lines << text.open_mode_line
+    if text.rang_unanswered?
+      lines.push(text.t(:nobody_answered), text.t(:no_message))
+    elsif text.known_caller? || !text.screened?
+      lines << text.t(:no_message)
     else
-      parts << "L'AI non è sicura della classificazione (possibile spam)."
-      parts << "Motivo: #{call.ai_reason}" if call.ai_reason
-      parts << "Confidenza: #{call.confidence_pct}%" if call.confidence_pct
+      lines << text.t(:hung_up_screening)
     end
-    parts << global_spam_line(call) if global_spam_line(call)
-    parts.join("\n").strip
   end
 
-  def legit_message(call)
-    parts = []
-    parts << "Da: #{call.from_number}"
-    parts.concat(identity_lines(call))
-    parts << call.ai_summary if call.ai_summary           # one-line TL;DR (P2-3)
-    parts << "«#{call.screening_transcript.strip}»" if call.screening_transcript.present?
-    parts << ""
-    parts << "Classificazione: #{call.status}#{ai_confidence_suffix(call)}"
-    # A call the AI cleared but railsdav's cross-tenant DB flags is exactly the
-    # case the single-call classifier can't see — surface it loudly.
-    parts << global_spam_line(call) if global_spam_line(call)
-    parts.join("\n").strip
-  end
-
-  def unknown_message(call)
-    parts = []
-    parts << "Da: #{call.from_number}"
-    parts.concat(identity_lines(call))
-    parts << "Il chiamante non ha detto nulla."
-    parts.join("\n").strip
-  end
-
-  def abandoned_message(call)
-    parts = []
-    parts << "Da: #{call.from_number}"
-    parts.concat(identity_lines(call))
-    parts << "Ha riagganciato durante lo screening (nessun messaggio)."
-    parts.join("\n").strip
-  end
-
-  INLINE_VALUE_MAX = 120
-
-  # Who the caller might be, beyond the verified contact name in the title.
-  # Every value here is untrusted (railsdav auto-capture, a family member's
-  # book, the caller's own words) and is labelled as such.
-  def identity_lines(call)
-    lines = []
-    possible = nil
-    if call.external_origin == "caller"
-      possible = inline(call.external_name)
-      lines << "Possibile identità (non verificata): #{possible}" if possible
-    elsif call.family_contact?
-      member = inline(call.external_family_member)
-      lines << (member ? "In rubrica di un familiare (#{member})" : "In rubrica di un familiare")
-    end
-    if call.contact&.name.blank?
-      # The captured name is usually what the caller said last time: saying it
-      # twice in one push adds nothing.
-      declared = [ inline(call.declared_caller_name), inline(call.declared_caller_org) ].compact
-      declared.reject! { |value| possible && value.casecmp?(possible) }
-      lines << "Si presenta come: #{declared.join(' — ')}" if declared.any?
-    end
+  def message_lines(text)
+    lines = text.caller_lines
+    lines << text.open_mode_line
+    lines << text.t(:nobody_answered) if text.rang_unanswered?
+    spoken = spoken_lines(text)
+    lines.concat(spoken.presence || [ text.t(:no_transcript) ])
+    lines << text.global_spam_line unless text.known_caller?
     lines
   end
 
-  # One bounded line: the ntfy body is plain text, so a control character or
-  # line separator in a value would let it forge extra lines (e.g. "Motivo:").
-  def inline(value)
-    value.to_s.gsub(/[[:cntrl:]\u2028\u2029]/, " ").squish.first(INLINE_VALUE_MAX).presence
+  # A voicemail is "completed" as soon as Telnyx says it saved one; the audio may
+  # still turn out to be out of reach.
+  def recording_lost?(call)
+    call.failed? || (call.completed? && transcript(call).nil? && call.recording_local_path.blank?)
   end
 
-  def ai_confidence_suffix(call)
-    return "" unless call.confidence_pct
-    " (#{call.confidence_pct}%)"
+  def uncertain_lines(text)
+    call  = text.call
+    lines = text.caller_lines + spoken_lines(text) + [ "" ]
+    # Without a verdict (classifier unreachable, unusable answer) there is no
+    # suspicion about the caller to report.
+    failed = call.ai_classification&.dig("error")
+    lines << text.t(failed ? :classifier_unavailable : :unsure)
+    lines << text.t(:reason, reason: call.ai_reason) if call.ai_reason
+    lines << text.t(:confidence, percent: call.confidence_pct) if call.confidence_pct && !failed
+    lines << text.global_spam_line
   end
 
-  # Cross-tenant corroboration from railsdav's global spam DB (persisted on the
-  # Call at call.initiated). nil unless this number is globally reported.
-  def global_spam_line(call)
-    return nil unless call.spam_global?
-    meta  = call.spam_global_meta
-    count = meta["report_count"].to_i
-    src   = meta["source"].to_s.presence
-    parts = [ "⚠️ Nel DB spam globale" ]
-    parts << "#{count} segnalazioni" if count.positive?
-    parts << "fonte: #{src}" if src
-    parts.join(" — ")
+  def spoke_lines(text)
+    lines = text.caller_lines + spoken_lines(text) + [ "" ]
+    lines << text.verdict_line
+    # A call the AI cleared although the shared spam list has the number is the
+    # case a single-call verdict cannot see.
+    lines << text.global_spam_line
+  end
+
+  # The one-line summary, then the caller's own words.
+  def spoken_lines(text)
+    words = transcript(text.call)
+    [ text.call.ai_summary, (text.quote(words) if words) ].compact
+  end
+
+  def transcript(call)
+    call.screening_transcript.presence || call.voicemail_transcript.presence
   end
 end

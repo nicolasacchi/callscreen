@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_000010) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_23_000001) do
   create_table "audit_logs", force: :cascade do |t|
     t.string "action", null: false
     t.integer "actor_id"
@@ -58,6 +58,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000010) do
     t.boolean "unattributed", default: false, null: false
     t.datetime "updated_at", null: false
     t.text "voicemail_transcript"
+    t.integer "redirect_cause"
+    t.text "routing"
     t.index ["call_control_id"], name: "index_calls_on_call_control_id", unique: true
     t.index ["call_sid"], name: "index_calls_on_call_sid", unique: true
     t.index ["contact_id", "created_at"], name: "index_calls_on_contact_id_and_created_at"
@@ -65,7 +67,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000010) do
     t.index ["flow_state"], name: "index_calls_on_flow_state"
     t.index ["status"], name: "index_calls_on_status"
     t.index ["tenant_id", "created_at"], name: "index_calls_on_tenant_id_and_created_at"
-    t.check_constraint "flow_state IN ('initiated', 'answered', 'screening_prompt_playing', 'screening_recording', 'recording', 'transfer_dialing', 'bridged', 'hanging_up_after_speak', 'spam_disclose_playing', 'troll_playing', 'done')", name: "calls_flow_state_valid"
+    t.check_constraint "flow_state IN ('initiated', 'answered', 'screening_prompt_playing', 'screening_recording', 'recording', 'transfer_dialing', 'bridged', 'hanging_up_after_speak', 'spam_disclose_playing', 'troll_playing', 'done', 'voicemail_answering', 'voicemail_prompt_playing')", name: "calls_flow_state_valid"
     t.check_constraint "status >= 0 AND status <= 9", name: "calls_status_range"
   end
 
@@ -239,6 +241,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000010) do
     t.string "voice_rotation_voices"
     t.string "voice_sample_path"
     t.text "voicemail_prompt"
+    t.string "call_mode", default: "normal", null: false
+    t.datetime "call_mode_until"
+    t.integer "quiet_from_hour"
+    t.integer "quiet_to_hour"
     t.index ["dedicated_number"], name: "index_tenants_on_dedicated_number", unique: true, where: "dedicated_number IS NOT NULL"
     t.index ["default_tenant"], name: "index_tenants_on_default_tenant", unique: true, where: "default_tenant = 1"
     t.index ["email"], name: "index_tenants_on_email", unique: true

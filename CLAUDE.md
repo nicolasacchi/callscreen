@@ -35,7 +35,11 @@ Migrations run automatically on container start via `bin/docker-entrypoint`.
 | Concern | Path |
 |---|---|
 | Telnyx webhook dispatcher | `app/controllers/telnyx_controller.rb` |
-| Per-call allow/screen/hangup decision | `app/services/call_policy.rb` |
+| Per-call ring/voicemail/screen/reject decision | `app/services/call_policy.rb` |
+| Which phone to ring, and whether it can | `app/services/forward_plan.rb`, `app/services/sip_headers_parser.rb` |
+| Changing what happens when a number calls | `app/services/contact_policy_setter.rb`, `app/controllers/concerns/sets_call_policy.rb` |
+| What the console shows as the current choice | `app/services/current_call_policy.rb`, `app/views/admin/shared/_call_policy.html.erb` |
+| Call modes and quiet hours | `Tenant#current_call_mode`, `app/controllers/admin/call_modes_controller.rb` |
 | Auto-blacklist after N spam calls | `app/services/auto_blacklist_policy.rb` |
 | Classifier thumbs-up/down feedback | `app/services/classifier_feedback.rb` |
 | Phrase / greeting selection | `app/services/phrase_pool_resolver.rb` |
@@ -43,13 +47,18 @@ Migrations run automatically on container start via `bin/docker-entrypoint`.
 | Day-of-week slot resolver | `app/services/day_of_week_slot.rb` |
 | Caller language resolution | `app/services/language_resolver.rb` |
 | Whisper client | `app/services/whisper_client.rb` |
-| LLM classifier | `app/services/spam_classifier.rb` |
+| LLM classifier, daily test, credit | `app/services/spam_classifier.rb`, `app/jobs/classifier_canary_job.rb`, `app/services/open_router_credit.rb` |
+| Push while the phone rings / after the call | `app/services/ring_notifier.rb` / `app/jobs/notify_job.rb` |
+| Push texts, caller number description, buttons | `app/services/call_push_text.rb`, `caller_number_info.rb`, `ntfy_call_buttons.rb`, `config/locales/pushes.{it,en}.yml` |
+| Weekly digest | `app/jobs/weekly_digest_job.rb`, `app/jobs/owner_digest_job.rb` |
 | ntfy notifier + action token | `app/services/ntfy_notifier.rb`, `app/services/ntfy_action_token.rb` |
 | ntfy action endpoints | `app/controllers/ntfy_actions_controller.rb` |
-| railsdav integration (contacts lookup, spam/allow reports, call events) | `app/services/railsdav_*.rb` (incl. `railsdav_call_event_reporter.rb`), `app/jobs/railsdav_allow_job.rb`, `app/jobs/railsdav_call_event_job.rb`, `app/jobs/report_spam_globally_job.rb` |
+| railsdav integration (contacts lookup, choices per number, spam reports, call events) | `app/services/railsdav_*.rb`, `app/jobs/railsdav_policy_job.rb`, `app/jobs/railsdav_call_event_job.rb`, `app/jobs/report_spam_globally_job.rb` |
 | Signed greeting URLs (clone voices) | `app/services/greeting_signature.rb` |
 | Voice clone | `app/jobs/voice_clone_render_job.rb`, `scripts/clone_render.py` |
 | Phrase render | `app/jobs/phrase_render_job.rb`, `scripts/render_phrase.py` |
+| Voice per call | `app/services/voice_selector.rb`, `Tenant#next_rotated_voice!` |
+| Listening check of rendered greetings | `app/services/greeting_check.rb`, `greeting_selection.rb`, `greeting_warning.rb` |
 | Synthetic call (CLI + lib) | `bin/synthetic_call`, `scripts/synthetic_call.rb`, `lib/synthetic_call.rb` |
 | Live e2e suite | `e2e/` (NOT under `test/`) |
 | E2E inspector JSON endpoints | `app/controllers/e2e_inspector_controller.rb` |
@@ -73,6 +82,56 @@ Migrations run automatically on container start via `bin/docker-entrypoint`.
 Setting up a new tenant for a Telnyx number → set `dedicated_number`,
 not just `mobile_number`. The e2e fixture rediscovered this the hard
 way.
+
+## Call decision
+
+railsdav holds the choice (`allow`, `screen`, `voicemail`, `block`) for every
+number its owner saved: contact, else group, else address book.
+`contacts.whitelisted/blacklisted` are a local copy for when railsdav does not
+know the number or does not answer. `ContactPolicySetter` is the only way to
+change a choice: it writes the local copy and the audit row, then tells
+railsdav at once; if that fails, `RailsdavPolicyJob` retries.
+
+`CallPolicy.decide` (pure), first match wins:
+
+1. Blocked by the owner (railsdav, else the local copy) → reject, no push
+2. Rate limit → silent reject; exempt when let through or sent to voicemail
+3. railsdav decides (`Result#decides?`) → its choice; on `screen` a block
+   rule still rejects. Local flags and the global spam list are not consulted
+4. Otherwise: local whitelist → ring; global spam list → reject; first
+   matching number rule → reject or ring; else screen
+
+Then the call mode applies: `quiet` sends callers let through only by the
+address book's default to voicemail (contact, group and whitelist still ring);
+`open` lets through everybody who would be screened by default. A mode chosen
+by hand (dashboard) lasts until `call_mode_until`; otherwise `quiet_from_hour`
+to `quiet_to_hour` in the tenant's zone means `quiet`. `normal` with an end
+lifts the quiet hours for one night.
+
+A contact railsdav created by itself carries an automatic `screen`, which is
+nobody's choice: such a number goes through step 4.
+
+## Ring and voicemail
+
+`ForwardPlan.for` picks the target (`forward_back_number` → `mobile_number` →
+`ENV["FORWARD_NUMBER"]`, a number or a SIP address) and says why it should not
+be rung: `no_target`, `own_number`, `diverts_everything`, `already_rang`.
+Without a ring the caller goes to voicemail, without questions.
+
+- Ring: `transfer_dialing` (caller's leg unanswered, 15 s) → `bridged`. The
+  hangup of the dialled leg while still `transfer_dialing` means nobody
+  answered → voicemail. That leg has no Call row; it is recognised by
+  `client_state` `ring:<call id>`.
+- Voicemail: `voicemail_answering` → `voicemail_prompt_playing` →
+  `recording` → `done` + `TranscribeRecordingJob`.
+- Loop guard: a ringing phone that diverts the call back to us is recognised
+  in `ringing_call_came_back?` and rejected without a Call row, which sends
+  the original caller to voicemail.
+
+Steps between states go through `claim` (one UPDATE), because Telnyx repeats
+events and delivers them out of order. `Call#routing` keeps what was decided
+and why (`disposition`, `basis`, `group`, `mode`, `ring_skip`, `ring`,
+`ring_push`).
 
 ## Phrase / greeting selection
 
@@ -100,15 +159,19 @@ and `time_zone` are tenant-configurable from the admin profile form
 
 ## Voice rotation
 
-Picked once per call via `TelnyxController#pick_voice_for_call!`,
-cached on `Call#selected_voice`. `play_greeting`, `play_goodbye`, and
-`start_voicemail` all call this — first invocation advances the
-rotation cursor, subsequent invocations return the cached voice.
-Result: cursor advances exactly once per call regardless of how many
-audio segments fire.
+Picked once per call via `VoiceSelector.for_call!`, cached on
+`Call#selected_voice`. `play_greeting`, `play_goodbye`, and
+`play_voicemail_prompt` all call this, so the rotation moves on once per
+call regardless of how many audio segments fire.
 
-Order: `voice_rotation_voices` → `voice_clone_dir` (`_t<id>`) →
-`tenant.greeting_voice`.
+Order: `voice_rotation_voices` → `cloned_voice_dir` (`_t<id>`) →
+`tenant.greeting_voice`. A caller with spam calls in the last 30 days
+always gets `greeting_voice`, never the clone.
+
+The rotation uses only the listed voices native to the caller's language
+(all of them if none is). The turn goes to the voice that callers of that
+language heard longest ago; `voice_rotation_index` only decides among
+voices they have not heard.
 
 ## Render pipeline
 
@@ -117,14 +180,21 @@ WAV layout:
 - `storage/greetings/<slug>/_t<tenant_id>/<tone>.wav` — Italian clone
 - `storage/greetings/<slug>/_t<tenant_id>/<tone>_en.wav` — English
   clone (language encoded in tone-suffix; handled by
-  `TelnyxController#audio_url_for_voice`)
+  `GreetingAudioResolver.for_voice`)
 
 `PhraseRenderJob` (queue: `:rendering`) shells out to
 `scripts/render_phrase.py`. The `:rendering` queue is intentionally
 separate from `:default` (see `config/queue.yml`) so a render storm
 on user-authored phrases never blocks `ScreeningJob`. `NotifyJob` has its
 own `:notifications` queue so a long screening (Whisper+LLM, up to ~2 min
-on the single :default thread) never delays another call's push.
+on the single :default thread) never delays another call's push. `:default`
+and `:notifications` poll every 5 s, `:rendering` every 30 s.
+
+Chatterbox sometimes adds or skips words, so `GreetingCheck` has Whisper
+listen to its files (clones included) before they go into use, for up to
+`GreetingSelection::MAX_TAKES` takes. If none passes, the phrase stays usable
+and `last_render_error` holds a `GreetingWarning`, shown in the console. When
+Whisper does not answer, the file is accepted unchecked.
 
 `Phrase` has `after_commit :enqueue_render_if_text_changed` — in
 tests use `update_columns` to bypass.
@@ -159,13 +229,35 @@ what a caller hears once `CallPolicy` decides spam:
 The cloned voice (`_t<id>`) is never played to spammers — a spammer
 must not walk away with a sample of the operator's voice.
 
+## Classifier
+
+`SpamClassifier` tries `OPENROUTER_MODEL`, then `OPENROUTER_FALLBACK_MODELS`
+(at most 4 models, 20 s each, 45 s in total). Without a verdict the call is
+`uncertain` with `ai_classification["error"]`.
+
+`ClassifierCanaryJob` asks about two invented callers every day at 09:20 and
+alerts the operator when neither verdict is right. `OperatorHealthWatchdogJob`
+(hourly) also reports three screened calls in a row without a verdict, a canary
+that still fails, and OpenRouter credit below $0.50; these are repeated after
+a day (credit: a week), not every hour. Alerts go to `ENV["NTFY_URL"]` only.
+
 ## ntfy notifications
 
-`NotifyJob` → `NtfyNotifier.notify` posts to `tenant.ntfy_url` with
-fallback to `ENV["NTFY_URL"]`. Three action buttons (Whitelist /
-Mark spam / Report spam globally) are signed by `NtfyActionToken` (Rails
-`MessageVerifier`), 48-hour expiry. Action endpoints at
-`/ntfy/calls/:id/{whitelist,spam,report_spam_globally}?t=…`.
+`NtfyNotifier.notify` posts to `tenant.ntfy_url` with fallback to
+`ENV["NTFY_URL"]`, in the tenant's `admin_locale`.
+
+- `RingNotifier` says who is calling while the phone rings: synchronous, 3 s,
+  never raises, does not touch `notified_at`.
+- `NotifyJob` sends every push after a call, once (`notified_at` claim). None
+  goes out for blocked numbers, answered calls, or a caller who gave up while
+  it rang, unless the ring push had failed.
+- `WeeklyDigestJob` (Sunday 18:30) queues one `OwnerDigestJob` per tenant. Only
+  the default tenant gets it through `ENV["NTFY_URL"]`.
+
+`NtfyCallButtons` picks at most three buttons by how the call went. "Call back"
+and "WhatsApp" are plain links; the others are signed by `NtfyActionToken`
+(Rails `MessageVerifier`, 48-hour expiry) and post to
+`/ntfy/calls/:id/{policy/<value>,not_spam,spam,report_spam_globally}?t=…`.
 
 Per-tenant suppression: `tenant.ntfy_url == "disabled"` short-circuits
 BEFORE the ENV fallback. The e2e tenant uses this so test runs don't
@@ -232,6 +324,19 @@ the compose-host `.env` into the docker-compose `callscreen` service block.
   SQLite write contention, 0736bea), `NotifyJob` and `PersistRecordingJob`
   in `:notifications`, `PhraseRenderJob` and `VoiceCloneRenderJob` in
   `:rendering`. Don't merge the queues.
+- A call diverted from the very phone we would ring is not sent back to it:
+  `diverts_everything` (History-Info cause 302) or `already_rang` (any failure
+  cause: no answer, busy, unreachable). With conditional forwarding, contacts
+  who are let through therefore go straight to voicemail; they ring only when
+  they dial the Telnyx number, or when `forward_back_number` is another phone
+  or a SIP address. An unknown cause rings.
+- `set_call_policy` rows in `AuditLog` are not only a trail: the latest one per
+  contact tells `RailsdavPolicyJob` whether a retry is outdated, and while it
+  is marked `undelivered` (at most 6 h) the local copy overrules railsdav.
+  Don't delete or rename them.
+- During voicemail `status` is `recording` from `voicemail_answering` on, while
+  `flow_state` `recording` starts only at the beep. A voicemail that ends
+  without a recording becomes `unknown`.
 - Finished non-spam calls are reported to railsdav's `/api/call_events`
   (`RailsdavCallEventJob`), which may auto-create an unverified contact
   or copy a family member's contact; lookups then return `origin`/`via`,
@@ -241,6 +346,9 @@ the compose-host `.env` into the docker-compose `callscreen` service block.
   `railsdav_username` (otherwise its callers would land in the pinned
   railsdav user's book). A reported call later marked spam is reported
   once more with `spam`, so railsdav removes the unreviewed capture.
+- Telnyx can record whole calls by itself (a number/connection setting) and
+  announces that mp3 with the same `call.recording.saved` event as our wav.
+  It contains our greeting; `handle_recording_saved` drops it by format.
 - `Time.zone.parse(raw) rescue nil` silently swallows errors.
   `Time.zone.iso8601(raw)` raises on malformed input — use the
   strict form when you want a parse failure to surface.

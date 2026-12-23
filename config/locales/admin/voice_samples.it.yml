@@ -35,9 +35,10 @@ it:
           aggiornamenti; posizione attuale: <code>%{position}</code>.
         rotation_voices: "Voci da includere nella rotazione:"
         rotation_voices_hint_html: >-
-          Per chi parla inglese (lingua rilevata in automatico) le voci italiane della rotazione
-          vengono sostituite con le corrispondenti inglesi (<code>if_sara→af_heart</code>,
-          <code>im_nicola→am_michael</code>), così la lingua è sempre quella giusta.
+          Chi chiama sente solo le voci dell'elenco nella sua lingua (rilevata in automatico).
+          Se non ce n'è nessuna, sente le corrispondenti nella sua lingua
+          (per esempio <code>if_sara→af_heart</code>, <code>im_nicola→am_michael</code>).
+          La tua voce clonata va bene per tutte e due le lingue.
       pool:
         title: "Frasi predefinite"
         phrases: "Frasi da usare in rotazione (scelte in base alla fascia oraria della chiamata):"

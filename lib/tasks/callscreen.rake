@@ -56,12 +56,18 @@ namespace :callscreen do
     # Would be read as Italian if saved again, but may be foreign.
     list_ambiguous = lambda do |relation, column|
       relation.where.not(column => [ nil, "" ]).pluck(:id, column).each do |id, value|
+        next if value.match?(Tenant::SIP_SCHEME)
         next if Tenant.normalize_number(value) || !PhoneNumberNormalizer.e164(value)
         puts "#{relation.klass.name} #{id} #{column}: #{value} may lack its country code, correct it by hand"
       end
     end
 
     unless apply
+      # Meant to run before the migrations too: the validations read these.
+      { call_mode: [ :string, "normal" ], quiet_from_hour: [ :integer, nil ], quiet_to_hour: [ :integer, nil ] }
+        .each do |name, (type, default)|
+        Tenant.attribute(name, type, default: default) unless Tenant.column_names.include?(name.to_s)
+      end
       Tenant.find_each do |tenant|
         puts "Tenant #{tenant.id} will not save: #{tenant.errors.full_messages.to_sentence}" unless tenant.valid?
       end
@@ -88,6 +94,54 @@ namespace :callscreen do
     list_ambiguous.call(Contact.all, :phone)
 
     puts "#{changes} #{apply ? 'changed' : 'to change'}, #{collisions} collisions"
+    puts "Dry run, nothing written. Run again with APPLY=1 to write." unless apply
+  end
+
+  # Blocking or trusting a number used to be kept only here, while the address
+  # book now decides for everybody saved in it. To run once railsdav has
+  # /api/contacts/set_policy and before this version takes calls: at a contact's
+  # next call the local flags become a copy of the address book's choice.
+  desc "Send the numbers blocked or let through here to the address book. Dry run; APPLY=1 writes"
+  task publish_local_choices: :environment do
+    apply = ENV["APPLY"] == "1"
+    choices = []
+
+    # Every lookup comes before the first write, so that an address book that
+    # stops answering leaves nothing half done.
+    Tenant.find_each do |tenant|
+      next unless RailsdavPolicyClient.available_for?(tenant)
+
+      tenant.contacts.whitelisted.or(tenant.contacts.blacklisted).find_each do |contact|
+        next unless (e164 = PhoneNumberNormalizer.e164(contact.phone))
+        if e164 != contact.phone
+          puts "Contact #{contact.id} phone: #{contact.phone} skipped, run callscreen:normalize_numbers first"
+          next
+        end
+
+        external = RailsdavContactsClient.lookup_for(tenant, contact.phone)
+        if external.equal?(RailsdavContactsClient::MISS)
+          # The address book answers 60 lookups a minute and refuses the rest.
+          sleep 61
+          external = RailsdavContactsClient.lookup_for(tenant, contact.phone)
+        end
+        if external.equal?(RailsdavContactsClient::MISS)
+          abort "The address book did not answer for Contact #{contact.id}. Nothing was changed, run again when it is back."
+        end
+        next if !external.own? || external.policy_source == "contact"
+        choices << [ contact, contact.blacklisted? ? "block" : "allow", external ]
+      end
+    end
+
+    choices.each do |contact, policy, external|
+      line = "Contact #{contact.id} #{contact.phone}: #{policy} (address book: #{external.policy}, from the #{external.policy_source})"
+      if apply
+        result = ContactPolicySetter.call(tenant: contact.tenant, phone: contact.phone, policy: policy, source: "upgrade")
+        line += ", not taken yet, will be retried" if result.pending?
+      end
+      puts line
+    end
+
+    puts "#{choices.size} #{apply ? 'sent' : 'to send'}"
     puts "Dry run, nothing written. Run again with APPLY=1 to write." unless apply
   end
 

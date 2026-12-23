@@ -1,0 +1,30 @@
+en:
+  digest:
+    title:
+      one: "📊 Your week: %{count} call"
+      other: "📊 Your week: %{count} calls"
+    let_through: "Let through: %{count}"
+    messages: "Messages left: %{count}"
+    screened: "Screened: %{count}"
+    spam: "Spam stopped: %{count}"
+    repeat_callers: "Called more than once without leaving a message:"
+    cost: "Cost: %{amount}"
+  # Pushes to the operator about the service itself.
+  operator:
+    health:
+      title:
+        one: "⚠️ Callscreen: %{count} problem found"
+        other: "⚠️ Callscreen: %{count} problems found"
+      railsdav_down: "Railsdav unreachable"
+      dead_jobs: "Failed jobs (last hour): %{count}"
+      stale_jobs: "Queued jobs without a worker (>15 min): %{count}"
+      failed_calls: "Failed calls (last hour): %{count}"
+      failed_renders: "Failed renders (last hour): %{count}"
+      stuck_calls: "Stuck calls: %{count}"
+      classifier: "The AI did not classify the latest screened calls (at least %{count} in a row). Reason: %{reason}"
+      canary: "The last daily test of the AI failed. Reason: %{reason}"
+      credit: "OpenRouter credit is almost used up: %{amount}. Without credit the online lookup of unknown numbers stops."
+    canary:
+      title: "⚠️ The AI no longer recognises spam"
+      message: "The daily test failed: screened calls may reach you as uncertain.\nReason: %{reason}"
+      wrong_verdict: "wrong answer"

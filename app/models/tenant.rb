@@ -24,6 +24,12 @@ class Tenant < ApplicationRecord
   USERNAME_FORMAT   = /\A[a-z0-9._-]+\z/i
   E164_FORMAT       = /\A\+?[0-9]{6,15}\z/
   SLUG_FORMAT       = /\A[a-z0-9._-]+\z/
+  SIP_SCHEME        = /\Asips?:/i
+  # user@domain with an optional port: no password and no parameters.
+  SIP_FORMAT        = /\Asips?:[a-z0-9._+-]{1,64}@(?:[a-z0-9-]{1,63}\.){1,10}[a-z0-9-]{1,63}(?::[0-9]{1,5})?\z/i
+  # The part before the @ is a phone number: only digits and separators, five digits or more.
+  SIP_NUMBER_USER   = /\Asips?:(?:[+._-]*[0-9]){5,}[+._-]*@/i
+  CALL_MODES        = %w[normal open quiet].freeze
 
   validates :slug,
             presence: true,
@@ -39,9 +45,11 @@ class Tenant < ApplicationRecord
             format: { with: E164_FORMAT, allow_nil: true }
 
   validates :forward_back_number,
-            format: { with: E164_FORMAT, allow_blank: true }
+            format: { with: Regexp.union(E164_FORMAT, SIP_FORMAT), allow_blank: true }
   # Allowed callers are transferred here on the operator's Telnyx account, so a
-  # tenant must not be able to point it at a premium or far-away number.
+  # tenant must not be able to point it at a premium or far-away number, nor
+  # hide one in a SIP address, which has no prefix to check.
+  validate :forward_back_sip_user_is_a_name
   # Checked only when the number changes: existing rows keep saving.
   # The tenant's own mobile (set by an administrator) is always acceptable.
   validate :forward_back_number_in_allowed_prefixes,
@@ -68,6 +76,11 @@ class Tenant < ApplicationRecord
             numericality: { only_integer: true, greater_than_or_equal_to: 1, less_than_or_equal_to: 100, allow_nil: true }
   validates :auto_blacklist_window_days,
             numericality: { only_integer: true, greater_than_or_equal_to: 1, less_than_or_equal_to: 365, allow_nil: true }
+
+  validates :call_mode, inclusion: { in: CALL_MODES }
+  validates :quiet_from_hour, :quiet_to_hour,
+            numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 23, allow_nil: true }
+  validate :quiet_hours_complete
 
   validates :admin_locale, inclusion: { in: %w[it en] }
   validates :spam_response_mode, inclusion: { in: SPAM_RESPONSE_MODES }
@@ -143,10 +156,71 @@ class Tenant < ApplicationRecord
     voice_rotation_enabled? && voice_rotation_voice_list.any?
   end
 
-  # Atomically pick the next voice from the rotation list and advance the
-  # cursor (see RotatingCursor).
-  def next_rotated_voice!
-    advance_rotation!(voice_rotation_voice_list, column: :voice_rotation_index)
+  # Gives the call the next voice of the rotation and moves the cursor by one.
+  # Only voices native to the caller's language take turns, if the list has any.
+  #
+  # The cursor counts calls in every language, so alone it would repeat a voice
+  # when languages alternate: the turn goes to the voice that callers of this
+  # language heard longest ago, and the cursor decides among those they have not
+  # heard.
+  def next_rotated_voice!(call)
+    list = voice_rotation_voice_list
+    return if list.empty?
+
+    language = LanguageResolver.for(call)
+    voices = list.select { |voice| GreetingCatalog.native_voice?(voice, language) }.presence || list
+    # The call is written under the lock too: the next one looks at it.
+    with_lock do
+      heard = voices_heard_lately(voices, language)
+      voice = voices.rotate(voice_rotation_index).max_by { |candidate| heard.index(candidate) || heard.size }
+      update_column(:voice_rotation_index, (voice_rotation_index + 1) % (list.size * 1_000))
+      call.update_columns(selected_voice: voice)
+      voice
+    end
+  end
+
+  # What happens to callers now. A mode chosen by hand wins until it ends;
+  # "normal" with an end is how the owner lifts the quiet hours for one night.
+  def current_call_mode(at: Time.current)
+    return call_mode if manual_call_mode?(at)
+    quiet_now?(at: at) ? "quiet" : "normal"
+  end
+
+  # nil when the current mode lasts until somebody changes it.
+  def current_call_mode_ends_at(at: Time.current)
+    return call_mode_until if manual_call_mode?(at)
+    return unless quiet_hours?
+    next_local_hour(quiet_now?(at: at) ? quiet_to_hour : quiet_from_hour, after: at)
+  end
+
+  def set_call_mode!(mode, until_time)
+    raise ArgumentError, "unknown call mode: #{mode.inspect}" unless CALL_MODES.include?(mode)
+    assign_attributes(call_mode: mode, call_mode_until: until_time)
+    # An unrelated outdated field must not keep the owner from silencing the phone.
+    save!(validate: false)
+  end
+
+  # Both hours equal means no quiet hours.
+  def quiet_hours?
+    quiet_from_hour.present? && quiet_to_hour.present? && quiet_from_hour != quiet_to_hour
+  end
+
+  # Inside the daily quiet hours, whatever mode was chosen by hand.
+  def quiet_now?(at: Time.current)
+    return false unless quiet_hours?
+    hour = at.in_time_zone(local_zone).hour
+    if quiet_from_hour < quiet_to_hour
+      hour >= quiet_from_hour && hour < quiet_to_hour
+    else
+      hour >= quiet_from_hour || hour < quiet_to_hour
+    end
+  end
+
+  # The next time the owner's clock strikes this hour.
+  def next_local_hour(hour, after: Time.current)
+    local = after.in_time_zone(local_zone)
+    today = local.change(hour: hour)
+    today > local ? today : (local + 1.day).change(hour: hour)
   end
 
   # E.164, or nil when the value cannot be read safely. More than ten digits
@@ -154,12 +228,33 @@ class Tenant < ApplicationRecord
   # "+": 33612345678 (France) also parses as an Italian mobile.
   def self.normalize_number(value)
     value = value.to_s.strip
+    return if value.match?(SIP_SCHEME)
     digits = value.delete("^0-9")
     return unless value.start_with?("+", "00") || digits.length <= 10 || digits.start_with?("39")
     PhoneNumberNormalizer.e164(value)
   end
 
   private
+
+  def manual_call_mode?(at)
+    call_mode_until ? at < call_mode_until : call_mode != "normal"
+  end
+
+  def local_zone
+    Time.find_zone(time_zone) || Time.find_zone!("Europe/Rome")
+  end
+
+  def quiet_hours_complete
+    return if quiet_from_hour.nil? == quiet_to_hour.nil?
+    errors.add(:base, :quiet_hours_incomplete)
+  end
+
+  # Newest first.
+  def voices_heard_lately(voices, language)
+    calls.where(selected_voice: voices).includes(:contact).order(id: :desc).limit(50)
+         .select { |call| LanguageResolver.for(call) == language }
+         .map(&:selected_voice)
+  end
 
   def split_voices(list)
     list.to_s.split(",").map(&:strip).reject(&:empty?)
@@ -177,8 +272,13 @@ class Tenant < ApplicationRecord
     (ENV["FORWARD_NUMBER_PREFIXES"].presence || "+39").split(",").map(&:strip).reject(&:empty?)
   end
 
+  def forward_back_sip_user_is_a_name
+    return unless forward_back_number&.match?(SIP_FORMAT) && forward_back_number.match?(SIP_NUMBER_USER)
+    errors.add(:forward_back_number, :sip_user_is_number)
+  end
+
   def forward_back_number_in_allowed_prefixes
-    return if forward_back_number.blank?
+    return if forward_back_number.blank? || forward_back_number.match?(SIP_SCHEME)
     prefixes = self.class.forward_number_prefixes
     return if prefixes.any? { |prefix| forward_back_number.start_with?(prefix) }
     errors.add(:forward_back_number, :prefix_not_allowed,
@@ -225,7 +325,8 @@ class Tenant < ApplicationRecord
       next unless will_save_change_to_attribute?(column)
       value = self[column]
       next if value.blank?
-      self[column] = self.class.normalize_number(value) || value.strip
+      # Phone keyboards write "Sip:" at the start of a field.
+      self[column] = self.class.normalize_number(value) || value.strip.sub(SIP_SCHEME, &:downcase)
     end
   end
 
@@ -235,7 +336,7 @@ class Tenant < ApplicationRecord
     NUMBER_COLUMNS.each do |column|
       next unless will_save_change_to_attribute?(column)
       value = self[column]
-      next if value.blank? || value.match?(STRICT_E164) || errors[column].any?
+      next if value.blank? || value.match?(STRICT_E164) || value.match?(SIP_SCHEME) || errors[column].any?
       errors.add(column, :country_code_required)
     end
   end

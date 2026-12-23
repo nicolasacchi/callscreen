@@ -32,8 +32,7 @@
     <tr>
       <th><%= t("admin.columns.phone") %></th>
       <th><%= t("admin.columns.name") %></th>
-      <th><%= t("admin.contacts.whitelist") %></th>
-      <th><%= t("admin.contacts.blacklist") %></th>
+      <th><%= t("admin.calling.heading") %></th>
       <th><%= t("admin.nav.calls") %></th>
       <th><%= t("admin.contacts.last_called") %></th>
       <th></th>
@@ -50,8 +49,7 @@
           <% end %>
         </td>
         <td><%= contact.name %></td>
-        <td><%= t("admin.yes_label") if contact.whitelisted? %></td>
-        <td><%= t("admin.yes_label") if contact.blacklisted? %></td>
+        <td><%= contact_policy_badge(contact) %></td>
         <td><%= contact.calls_count %></td>
         <td><%= admin_time(contact.last_called_at) %></td>
         <td><%= link_to t("admin.actions.edit"), edit_admin_contact_path(contact), class: "btn btn-sm" %></td>

@@ -13,7 +13,8 @@ Rails.application.routes.draw do
   post "telnyx/status",    to: "telnyx#status"
 
   # ntfy notification action buttons (signed-token authed, no session)
-  post "ntfy/calls/:call_id/whitelist", to: "ntfy_actions#whitelist", as: :ntfy_whitelist_call
+  post "ntfy/calls/:call_id/policy/:policy", to: "ntfy_actions#policy", as: :ntfy_policy_call
+  post "ntfy/calls/:call_id/not_spam",  to: "ntfy_actions#not_spam",  as: :ntfy_not_spam_call
   post "ntfy/calls/:call_id/spam",      to: "ntfy_actions#mark_spam", as: :ntfy_spam_call
   post "ntfy/calls/:call_id/report_spam_globally",
        to: "ntfy_actions#report_spam_globally", as: :ntfy_report_spam_globally_call
@@ -52,11 +53,12 @@ Rails.application.routes.draw do
       member do
         post :mark_spam
         post :mark_legit
-        post :block_number
-        post :whitelist_number
+        post :call_policy
       end
     end
-    resources :contacts
+    resources :contacts do
+      member { post :call_policy }
+    end
     resources :rules, except: [ :show ]
     resources :recordings, only: [ :index ]
     resources :phrases do
@@ -65,6 +67,7 @@ Rails.application.routes.draw do
     resources :tags, only: [ :index, :destroy ]
     resource  :settings, only: [ :show, :update ]
     resource  :profile,  only: [ :show, :edit, :update ]
+    resource  :call_mode, only: [ :create ]
     resource  :voice_sample, only: [ :create, :destroy ]
     post "voice_sample/clone", to: "voice_samples#enqueue_render", as: :enqueue_voice_clone_render
     resources :tenants

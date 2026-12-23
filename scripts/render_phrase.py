@@ -36,6 +36,8 @@ def main() -> int:
     parser.add_argument("--voice",  required=True)
     parser.add_argument("--tone",   required=True, choices=("natural", "slow"))
     parser.add_argument("--out",    required=True, help="Absolute output path")
+    parser.add_argument("--seed",   type=int,
+                        help="Torch random seed; another seed gives another take (Chatterbox)")
     args = parser.parse_args()
 
     text_by_language = {}
@@ -60,6 +62,10 @@ def main() -> int:
     if not text:
         print(f"ERROR: no text in {text_lang} for slug {args.slug}", file=sys.stderr)
         return 2
+
+    if args.seed is not None:
+        import torch
+        torch.manual_seed(args.seed)
 
     pipeline_cache: dict = {}
     if render_greetings.is_chatterbox_voice(args.voice):

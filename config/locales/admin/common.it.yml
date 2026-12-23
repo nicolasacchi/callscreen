@@ -41,6 +41,6 @@ it:
       spam: "Spam"
       legit: "Legittima"
       uncertain: "Incerta"
-      unknown: "Sconosciuta"
+      unknown: "Senza messaggio"
       voicemail: "Segreteria"
       failed: "Fallita"

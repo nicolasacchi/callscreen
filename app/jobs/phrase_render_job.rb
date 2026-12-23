@@ -16,10 +16,14 @@
 # still valid, and the resolver would otherwise drop the phrase from every pool.
 # A text change resets the status to "pending" (Phrase), so a phrase whose audio
 # says something else is never treated this way.
+#
+# Chatterbox files are checked before they go into use (GreetingSelection). A
+# phrase whose files never pass stays usable, with a GreetingWarning.
 require "open3"
 
 class PhraseRenderJob < ApplicationJob
   include TimedSubprocess
+  include KeepsAcceptedAudio
 
   queue_as :rendering
   discard_on ActiveRecord::RecordNotFound
@@ -51,13 +55,19 @@ class PhraseRenderJob < ApplicationJob
     voices = voice ? [ voice.to_s ] : voices_for(phrase)
     return defer_until_a_voice_exists(phrase) if voices.empty?
 
-    unless phrase.render_status == "rendered"
+    # The cloned files are not rendered here, so what is known of them stays.
+    @doubtful = GreetingWarning.files(phrase.last_render_error).select { |file| file.start_with?("_t") }
+    @audio_says_text = phrase.render_status == "rendered"
+    unless @audio_says_text
       phrase.update!(render_status: "rendering", last_render_error: nil)
       remove_audio_of_other_voices(phrase, voices) if voice.nil?
     end
 
     voices.each do |v|
       TONES.each do |tone|
+        # A sign of life for RequeueStuckRendersJob: checks and new attempts can
+        # make the whole render longer than its limit.
+        Phrase.where(id: phrase.id, render_status: "rendering").update_all(updated_at: Time.current)
         render_one!(phrase, v, tone)
       end
     end
@@ -68,7 +78,7 @@ class PhraseRenderJob < ApplicationJob
     now = Time.current
     Phrase.where(id: phrase.id, text_it: phrase.text_it, text_en: phrase.text_en)
           .update_all(render_status: "rendered", last_rendered_at: now,
-                      last_render_error: nil, updated_at: now)
+                      last_render_error: GreetingWarning.message(@doubtful), updated_at: now)
   rescue StandardError => e
     self.class.record_failure(phrase_id, e)
     raise
@@ -116,29 +126,60 @@ class PhraseRenderJob < ApplicationJob
     out_path = GreetingsStorage.path_for(phrase.slug, voice, tone)
     FileUtils.mkdir_p(File.dirname(out_path))
 
-    if Rails.env.test?
-      # Tests don't actually render — they assert job behavior. The
-      # script is exercised in script-level tests. Touch the path so
-      # render_status: rendered isn't a lie.
-      FileUtils.touch(out_path) unless File.exist?(out_path)
-      return
-    end
-
     # Written aside and renamed: the phrase may be playing on a call right now.
     partial = out_path.sub_ext(".part.wav")
+    if GreetingCatalog.chatterbox_voice?(voice)
+      render_checked!(phrase, voice, tone, out_path, partial)
+    else
+      synthesize(phrase, voice, tone, partial)
+      File.rename(partial, out_path)
+    end
+  ensure
+    FileUtils.rm_f(partial) if partial
+  end
+
+  def render_checked!(phrase, voice, tone, out_path, partial)
+    language = GreetingCatalog.language_of(voice)
+    text = phrase.text(language)
+    language = text == phrase.text_it ? "it" : "en"
+    return if accepted_before?(out_path, text)
+
+    selection = GreetingSelection.new(out_path, text: text, language: language)
+
+    GreetingSelection::MAX_TAKES.times do |take|
+      begin
+        synthesize(phrase, voice, tone, partial, seed: GreetingSelection.new_seed)
+      rescue StandardError => e
+        # Raising would render every voice again; an earlier take can be used.
+        raise if take.zero?
+        Rails.logger.warn("PhraseRenderJob: phrase=#{phrase.id} voice=#{voice} tone=#{tone} no further take: #{e.message}")
+        break
+      end
+      return remember_accepted(out_path, text) if selection.offer(partial)
+    end
+
+    selection.settle(keep_previous: @audio_says_text)
+    @doubtful << "#{voice}/#{tone}"
+  ensure
+    selection&.discard
+  end
+
+  # Writes the audio to `out`. Another seed gives another reading of the text.
+  def synthesize(phrase, voice, tone, out, seed: nil)
+    # No TTS in tests.
+    return FileUtils.touch(out) if Rails.env.test?
+
     cmd = [ tts_python, script_path,
             "--slug",    phrase.slug,
             "--text-it", phrase.text_it.to_s,
             "--text-en", phrase.text_en.to_s,
             "--voice",   voice,
             "--tone",    tone,
-            "--out",     partial.to_s ]
+            "--out",     out.to_s ]
+    cmd.push("--seed", seed.to_s) if seed
 
     Rails.logger.info("PhraseRenderJob: phrase=#{phrase.id} voice=#{voice} tone=#{tone}")
     run_timed(cmd, timeout: RENDER_TIMEOUT_SECS, label: "render_phrase")
-    File.rename(partial, out_path)
-  ensure
-    FileUtils.rm_f(partial) if partial
   end
 
   def defer_until_a_voice_exists(phrase)

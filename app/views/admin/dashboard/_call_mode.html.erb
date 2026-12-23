@@ -1,0 +1,22 @@
+<% now = Time.current %>
+<% current = tenant.current_call_mode(at: now) %>
+<section class="card" id="call_mode" aria-labelledby="call_mode_title">
+  <h3 id="call_mode_title"><%= t("admin.call_modes.title") %></h3>
+  <p id="call_mode_now" style="font-size: 1rem; line-height: 1.5;"><%= call_mode_sentence(tenant, at: now) %></p>
+  <p style="margin: 0.25rem 0 1rem; font-size: 0.8rem; color: var(--text-muted);"><%= t("admin.call_modes.hint") %></p>
+
+  <% Admin::CallModesController::CHOICES.each do |mode, choices| %>
+    <div role="group" aria-labelledby="call_mode_<%= mode %>" style="margin-top: 0.75rem;">
+      <div id="call_mode_<%= mode %>" style="margin-bottom: 0.35rem; font-size: 0.875rem;">
+        <%= t("admin.call_modes.modes.#{mode}") %>
+        <% if mode == current %><span class="badge badge-legit"><%= t("admin.call_modes.active") %></span><% end %>
+      </div>
+      <div class="actions">
+        <% choices.each do |choice| %>
+          <%= button_to t("admin.call_modes.choices.#{choice || 'normal'}", time: format("%02d:00", tenant.tod_morning_hour)),
+                        admin_call_mode_path, params: { mode: mode, for: choice }.compact, class: "btn" %>
+        <% end %>
+      </div>
+    </div>
+  <% end %>
+</section>

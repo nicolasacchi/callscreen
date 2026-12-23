@@ -1,6 +1,9 @@
 require "test_helper"
+require_relative "../support/ntfy_push_helper"
 
 class NtfyNotifierTest < ActiveSupport::TestCase
+  include NtfyPushHelper
+
   setup do
     @url = ENV["NTFY_URL"]
     NtfyNotifier.reset_failure_count!
@@ -124,48 +127,43 @@ class NtfyNotifierTest < ActiveSupport::TestCase
     end
   end
 
-  test "no Actions header when call: not passed" do
-    stub_request(:post, @url).to_return(status: 200)
+  test "a push that is not about a call has no buttons, and opens only what it is given" do
+    pushes = capture_pushes
     NtfyNotifier.notify(title: "x", message: "y")
-    assert_requested :post, @url do |req|
-      !req.headers.key?("Actions")
-    end
+    NtfyNotifier.notify(title: "x", message: "y", click: "https://callscreen.test/admin/calls")
+
+    assert(pushes.none? { |push| push.headers.key?("Actions") })
+    assert_equal [ nil, "https://callscreen.test/admin/calls" ], pushes.map { |push| push.headers["Click"] }
   end
 
-  test "Actions header has 3 segments (Whitelist / Mark spam / Report globally) when call: is passed" do
-    tenant = tenants(:default)
-    call = tenant.calls.create!(
-      call_sid: "actions-test-1", call_control_id: "actions-test-1",
-      from_number: "+393331112222", status: :spam
-    )
-    stub_request(:post, @url).to_return(status: 200)
+  test "a push about a call opens the call page and carries the buttons for it" do
+    pushes = capture_pushes
+    call = calls(:spam_completed)
+    call.contact.update!(blacklisted: false)
 
     NtfyNotifier.notify(title: "x", message: "y", call: call)
 
-    assert_requested :post, @url do |req|
-      h = req.headers["Actions"]
-      h.is_a?(String) &&
-        h.scan(/;/).size == 2 &&  # 3 actions => 2 separators
-        h.include?("Whitelist") &&
-        h.include?("Mark spam") &&
-        h.include?("Report globally") &&
-        h.include?("/ntfy/calls/#{call.id}/whitelist") &&
-        h.include?("/ntfy/calls/#{call.id}/report_spam_globally")
-    end
+    push = pushes.sole
+    assert_equal "#{ENV["APP_DOMAIN"]}/admin/calls/#{call.id}", push.headers["Click"]
+    buttons = push_buttons(push)
+    assert_equal [ "Not spam", "Report to everyone", "Block" ], buttons.map(&:label)
+    assert(buttons.all? { |b| b.action == "http" && b.options == [ "method=POST", "clear=true" ] })
   end
 
-  test "a push about a withheld caller has no Whitelist button" do
-    call = tenants(:default).calls.create!(
-      call_sid: "actions-test-2", call_control_id: "actions-test-2", from_number: "anonymous", status: :uncertain
-    )
-    stub_request(:post, @url).to_return(status: 200)
+  test "separators, quotes, emoji and line breaks in a button cannot break the header" do
+    pushes = capture_pushes
+    buttons = [
+      { action: "view", label: "Rossi, Mario; \"il \\ bello\" 🎉\r\nX-Evil: 1", url: "https://example.com/?a=1,2;3" },
+      { action: "http", label: "L'altro", url: "https://example.com/b" }
+    ]
 
-    NtfyNotifier.notify(title: "x", message: "y", call: call)
+    assert NtfyNotifier.notify(title: "x", message: "y", buttons: buttons)
 
-    assert_requested :post, @url do |req|
-      actions = req.headers["Actions"]
-      actions.exclude?("hitelist") && actions.include?("Mark spam") && actions.include?("Report globally")
-    end
+    first, second = push_buttons(pushes.sole)
+    assert_equal "Rossi, Mario; il  bello 🎉  X-Evil: 1", first.label
+    assert_equal "https://example.com/?a=1,2;3", first.url
+    assert_equal [ "http", "L'altro", "https://example.com/b" ], second.to_a.first(3)
+    refute pushes.sole.headers.key?("X-Evil")
   end
 
   test "does NOT warn before threshold is reached" do

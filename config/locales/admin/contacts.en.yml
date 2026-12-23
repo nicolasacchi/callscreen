@@ -8,13 +8,9 @@ en:
       list_filter_label: "Filter contacts by list"
       lists:
         all: "All contacts"
-        trusted: "Trusted"
+        trusted: "Let through"
         blocked: "Blocked"
       empty_list: "No contacts on this list."
-      whitelist: "Whitelist"
-      blacklist: "Blacklist"
-      whitelisted: "Whitelisted"
-      blacklisted: "Blacklisted"
       total_calls: "Total Calls"
       last_called: "Last Called"
       notes: "Notes"
@@ -22,8 +18,6 @@ en:
       delete_confirm: "Delete this contact?"
       all_calls: "All calls"
       form:
-        whitelisted: "Whitelisted (always ring through)"
-        blacklisted: "Blacklisted (always reject)"
         language: "Caller language (overrides auto-detect)"
         language_auto: "Auto (detect from number)"
         language_it: "Italian"
@@ -44,4 +38,4 @@ en:
       flash:
         created: "Contact created."
         updated: "Contact updated."
-        destroyed: "Contact unlinked; historical call data remains under retention policy."
+        destroyed: "Contact unlinked; past calls are kept until their retention period ends."

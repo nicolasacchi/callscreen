@@ -59,13 +59,46 @@ class SweepStuckCallsJobTest < ActiveJob::TestCase
              .to_return(status: 200, body: "{}")
     stuck = @tenant.calls.create!(
       call_sid: "v3:dialing-1", call_control_id: "v3:dialing-1",
-      from_number: "+390000000005", status: :legit, flow_state: "transfer_dialing"
+      from_number: "+390000000005", status: :legit, flow_state: "transfer_dialing",
+      routing: { "disposition" => "ring", "ring" => "ringing" }
     )
     stuck.update_columns(updated_at: 30.minutes.ago)
 
     SweepStuckCallsJob.new.perform
 
     assert_equal "done", stuck.reload.flow_state
+    assert_equal "no_answer", stuck.ring_result, "a finished call must not read as still ringing"
+    assert_equal "unknown", stuck.status
     assert_requested hangup
+  end
+
+  test "a swept ringing call is pushed as missed only if nobody was told it was ringing" do
+    stub_request(:post, %r{api\.telnyx\.com/v2/calls/.+/actions/hangup}).to_return(status: 200, body: "{}")
+    { "told" => {}, "not-told" => { "ring_push" => "failed" } }.each do |name, push|
+      @tenant.calls.create!(
+        call_sid: "v3:#{name}", call_control_id: "v3:#{name}", from_number: "+390000000007", status: :legit,
+        flow_state: "transfer_dialing", routing: { "disposition" => "ring", "ring" => "ringing", **push }
+      ).update_columns(updated_at: 30.minutes.ago)
+    end
+
+    assert_enqueued_with(job: NotifyJob, args: [ Call.find_by!(call_sid: "v3:not-told").id ]) do
+      assert_enqueued_jobs(1, only: NotifyJob) { SweepStuckCallsJob.new.perform }
+    end
+  end
+
+  test "hangs up a voicemail call that never got to the recording, but not one being recorded" do
+    hangup = stub_request(:post, %r{api\.telnyx\.com/v2/calls/v3:vm-.+/actions/hangup})
+             .to_return(status: 200, body: "{}")
+    calls = %w[voicemail_answering voicemail_prompt_playing recording].map do |state|
+      @tenant.calls.create!(
+        call_sid: "v3:vm-#{state}", call_control_id: "v3:vm-#{state}",
+        from_number: "+390000000006", status: :recording, flow_state: state
+      ).tap { |call| call.update_columns(updated_at: 11.minutes.ago) }
+    end
+
+    SweepStuckCallsJob.new.perform
+
+    assert_equal %w[done done recording], calls.map { |call| call.reload.flow_state }
+    assert_requested hangup, times: 2
   end
 end

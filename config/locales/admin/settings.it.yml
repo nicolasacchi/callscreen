@@ -34,18 +34,20 @@ it:
         conditional_intro_html: >-
           Il numero di chi chiama resta nel registro del cellulare. Prima squilla il tuo telefono; il filtro
           interviene solo se non puoi rispondere. <strong>È la configurazione adatta a quasi tutti.</strong>
+          Quando la chiamata arriva qui il tuo telefono ha già squillato: i contatti salvati vanno quindi
+          direttamente in segreteria, senza domande. Il telefono squilla per loro se chiamano direttamente il numero
+          Telnyx, o se il numero di trasferimento è un altro telefono o un'app SIP.
         seconds_note_html: >-
           I secondi (<code>5/10/15/20/25/30</code>) <strong>devono essere un multiplo di 5</strong>: ogni altro valore
-          viene arrotondato per difetto dall'operatore, senza avviso. Tienili almeno 5 secondi sopra l'attesa del
-          trasferimento (15 s), altrimenti le chiamate trasferite dai contatti fidati vengono deviate di nuovo al
-          numero Telnyx, in un ciclo continuo.
+          viene arrotondato per difetto dall'operatore, senza avviso. Con 20 secondi o più hai tutto il tempo per
+          rispondere anche alle chiamate passate dal filtro, che squillano per 15 secondi.
         unconditional_title: "Deviazione incondizionata (tutto al filtro)"
         unconditional_intro_html: >-
           Ogni chiamata va subito al filtro e il cellulare non squilla mai. Utile se sei all'estero senza roaming,
           in riunione tutto il giorno o vuoi silenziare tutto per un po'.
-          <strong style='color: var(--warning);'>⚠ Così il trasferimento dei contatti fidati non funziona</strong>:
-          la chiamata da Telnyx al cellulare viene deviata di nuovo a Telnyx, all'infinito. Usala solo quando
-          non ti serve ricevere nessuna chiamata.
+          <strong style='color: var(--warning);'>⚠ Così nemmeno i contatti salvati fanno squillare questo
+          cellulare</strong>: una chiamata che torna indietro viene riconosciuta e va in segreteria, senza girare a
+          vuoto. Per farli squillare, imposta come numero di trasferimento un altro telefono o un'app SIP.
         disable_title: "Disattivare la deviazione"
         check_title: "Verificare lo stato della deviazione"
         summary_html: >-

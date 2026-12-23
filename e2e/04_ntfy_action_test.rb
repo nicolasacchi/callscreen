@@ -3,7 +3,7 @@
 require_relative "e2e_helper"
 
 class NtfyActionTest < E2ETest
-  def test_whitelist_action_marks_contact_and_audits
+  def test_let_through_action_marks_contact_and_audits
     # Fire a synthetic call to create the Call row. Skip the recording
     # leg so ScreeningJob doesn't try (and fail) to download — we just
     # need the Call to exist so we can mint a token for it.
@@ -17,13 +17,13 @@ class NtfyActionTest < E2ETest
     # Mint an action token via runner; the verifier secret derives from
     # secret_key_base which we can only access in-container.
     tok = docker_runner(<<~RUBY).strip
-      puts NtfyActionToken.encode(call_id: #{call_id}, action: "whitelist")
+      puts NtfyActionToken.encode(call_id: #{call_id}, action: "policy_allow")
     RUBY
 
     # POST the action.
-    uri = URI("#{TARGET}/ntfy/calls/#{call_id}/whitelist?t=#{URI.encode_www_form_component(tok)}")
+    uri = URI("#{TARGET}/ntfy/calls/#{call_id}/policy/allow?t=#{URI.encode_www_form_component(tok)}")
     res = Net::HTTP.post(uri, "")
-    assert_equal "200", res.code, "expected 200 from ntfy whitelist endpoint"
+    assert_equal "200", res.code, "expected 200 from the ntfy policy endpoint"
 
     # Contact must now be whitelisted.
     contact = read_contact(E2E_CALLER_NTFY)

@@ -1,5 +1,7 @@
 module Admin
   class ContactsController < BaseController
+    include SetsCallPolicy
+
     def index
       scope = viewing_tenant.contacts.order(last_called_at: :desc)
       scope = scope.whitelisted if params[:list] == "trusted"
@@ -14,6 +16,12 @@ module Admin
     def show
       @contact = viewing_tenant.contacts.find(params[:id])
       @calls   = @contact.calls.recent.limit(20)
+      @call_policy = CurrentCallPolicy.for(tenant: viewing_tenant, phone: @contact.phone)
+    end
+
+    def call_policy
+      contact = viewing_tenant.contacts.find(params[:id])
+      redirect_to admin_contact_path(contact), **call_policy_flash(set_call_policy(contact.phone))
     end
 
     def new
@@ -58,7 +66,7 @@ module Admin
     private
 
     def contact_params
-      params.require(:contact).permit(:phone, :name, :whitelisted, :blacklisted, :notes, :language)
+      params.require(:contact).permit(:phone, :name, :notes, :language)
     end
 
     def assign_phrase_ids(contact)

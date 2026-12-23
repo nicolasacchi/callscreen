@@ -264,6 +264,19 @@ class GreetingCatalog
     pair[language.to_s] || voice_slug.to_s
   end
 
+  # A cloned voice speaks both languages; the Telnyx built-ins count for neither.
+  def self.native_voice?(voice_slug, language)
+    voice_for_language(voice_slug, language) == voice_slug.to_s
+  end
+
+  def self.language_of(voice_slug)
+    native_voice?(voice_slug, "en") ? "en" : "it"
+  end
+
+  def self.chatterbox_voice?(voice_slug)
+    voice_slug.to_s.start_with?("cb_")
+  end
+
   def self.voice_label(slug)
     VOICES[slug.to_s] || slug.to_s
   end

@@ -94,6 +94,37 @@ class SyntheticCall
     ))
   end
 
+  # The caller hung up while the greeting or the voicemail prompt was playing;
+  # follow it with :hangup.
+  def post_playback_cut_by_hangup
+    post_event("call.playback.ended", base_payload.merge(
+      "playback_id" => SecureRandom.alphanumeric(10),
+      "overlay"     => false,
+      "status"      => "call_hangup"
+    ))
+  end
+
+  # The operator's phone, rung by a transfer, was not answered. That leg has its
+  # own call_control_id and points at the Call through its client_state.
+  def post_dialled_leg_hangup
+    post_event("call.hangup", base_payload.merge(
+      "call_control_id" => "v3:synthetic-dialled-#{@suffix}",
+      "call_leg_id"     => SecureRandom.uuid,
+      "client_state"    => [ "ring:#{call_id}" ].pack("m0"),
+      "direction"       => "outgoing",
+      "hangup_cause"    => "timeout",
+      "hangup_source"   => "unknown",
+      "end_time"        => Time.now.utc.iso8601(6)
+    ))
+  end
+
+  def call_id
+    query = URI.encode_www_form(call_control_id: @ccid, synthetic_token: @token)
+    res = Net::HTTP.get_response(URI("#{@target}/e2e/call?#{query}"))
+    raise "cannot read the call to hang up its dialled leg: HTTP #{res.code}" unless res.is_a?(Net::HTTPSuccess)
+    JSON.parse(res.body).fetch("id")
+  end
+
   def post_recording_saved
     rec_url = @recording_url ||
               "https://api.telnyx.com/v2/recordings/synthetic-#{@suffix}.wav"

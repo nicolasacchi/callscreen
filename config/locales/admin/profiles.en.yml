@@ -17,6 +17,7 @@ en:
         greeting: "Greeting"
         language: "Language"
         schedule: "Schedule"
+        quiet: "Do not disturb hours"
         tuning: "Screener tuning"
         abuse: "Anti-abuse"
         abuse_limits: "Anti-abuse limits"
@@ -40,6 +41,7 @@ en:
         time_zone: "Time zone"
         slots: "Time-of-day slots"
         slots_value: "morning %{morning}:00 · afternoon %{afternoon}:00 · evening %{evening}:00 · night %{night}:00"
+        quiet_value: "from %{from}:00 to %{to}:00"
         max_calls: "Max calls / caller / 15 min"
         blacklist_threshold: "Auto-blacklist threshold"
         blacklist_window: "Auto-blacklist window"
@@ -49,8 +51,11 @@ en:
         mobile: "Mobile (E.164, e.g. +393990000001)"
         mobile_hint: "This must match the mobile number you carrier-forward from. Used to identify you on inbound calls via SIP History-Info."
         mobile_admin_only: "Only an administrator can change it."
-        forward_back: "Forward-back (E.164)"
-        forward_back_hint: "The number that calls from trusted contacts are passed to. If blank, your mobile is used."
+        forward_back: "Forward number or SIP address"
+        forward_back_hint: >-
+          The phone that rings when a contact you let through calls. If blank, your mobile is used.
+          With a second phone or a SIP app (for example Linphone with a Telnyx SIP account, address
+          sip:name@sip.telnyx.com), saved contacts ring even when your mobile diverts every call.
         admin_locale: "Console language / Lingua del pannello"
         admin_locale_hint: "Language of this admin console (not the caller-facing greeting)."
         greeting_voice: "Greeting voice (Italian)"
@@ -75,6 +80,12 @@ en:
           Phrases tagged with a time-of-day only play during their slot. Hours must be
           distinct and in order: morning < afternoon < evening < night. Night
           wraps past midnight (e.g. 22 → 02:00 is still night).
+        quiet_from: "From (hour, 0–23)"
+        quiet_to: "To (hour, 0–23)"
+        quiet_hint: >-
+          Every day, during these hours, contacts who usually ring your phone go to voicemail. Contacts you
+          chose to always let through still ring. The hours may cross midnight (for example from 22 to 7).
+          Leave both fields blank to turn this off.
         spam_sensitivity: "Spam confidence threshold (0.0–1.0; higher = fewer calls marked spam)"
         speech_timeout: "Speech timeout (seconds, or 'auto')"
         max_recording: "Max voicemail length (seconds)"
@@ -85,6 +96,6 @@ en:
         report_spam_hint: >-
           When ON, marking or blocking a number as spam sends the number and your railsdav username to the shared
           spam database, and nothing that was said in the call. It helps other tenants. Off by default.
-          The "Report globally" button in notifications is separate: it works even with this option off, and also
+          The "Report to everyone" button in notifications is separate: it works even with this option off, and also
           sends a sentence summarising the call, which other tenants can see.
         ntfy_url: "ntfy URL (optional)"

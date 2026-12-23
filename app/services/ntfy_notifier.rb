@@ -26,9 +26,11 @@ class NtfyNotifier
 
     # Per-tenant push: caller can pass `url:` and `tenant_priority:` to override
     # the global ENV defaults. Both fall back to ENV when blank so single-tenant
-    # installs keep working unchanged. When `call:` is passed, three action
-    # buttons are added (Whitelist / Mark spam / Report globally; no Whitelist
-    # when the caller has no usable number).
+    # installs keep working unchanged.
+    #
+    # With `call:`, a tap on the push opens the call page and the buttons that
+    # suit the call are added (NtfyCallButtons). `click:` and `buttons:` replace
+    # them; `buttons: []` means none.
     #
     # Returns true when the push was delivered (HTTP 2xx) OR intentionally
     # suppressed (blank destination / "disabled" sentinel) — i.e. "nothing more
@@ -41,7 +43,8 @@ class NtfyNotifier
     # low/min) — an operator who picks one expects it to take effect. The column
     # defaults to "default", which means "no override, keep the per-call urgency"
     # (spam=low, legit=high) rather than flattening every push to priority 3.
-    def notify(title:, message:, priority: nil, tags: [], url: nil, tenant_priority: nil, call: nil)
+    def notify(title:, message:, priority: nil, tags: [], url: nil, tenant_priority: nil,
+               call: nil, click: nil, buttons: nil, timeout: 10)
       # Explicit per-tenant opt-out: a tenant whose ntfy_url is "disabled" never
       # sends, even though the ENV fallback would otherwise kick in. Used by the
       # e2e tenant so test runs don't push to the operator's real phone.
@@ -73,12 +76,14 @@ class NtfyNotifier
         "Tags" => Array(tags).join(","),
         "X-Request-ID" => Current.request_id.to_s
       }
-      actions = build_actions(call)
-      headers["Actions"] = actions if actions.present?
+      click ||= "#{app_url}/admin/calls/#{call.id}" if call
+      headers["Click"] = sanitize_header(click) if click.present?
+      buttons ||= NtfyCallButtons.for(call) if call
+      headers["Actions"] = actions_header(buttons) if buttons.present?
 
       # follow_redirects: false — HTTParty follows redirects by default, so a
       # tenant ntfy_url 302 to link-local would be an SSRF path.
-      response = HTTParty.post(destination, headers: headers, body: message.to_s, timeout: 10,
+      response = HTTParty.post(destination, headers: headers, body: message.to_s, timeout: timeout,
                                follow_redirects: false, **connection)
 
       # HTTParty/Net::HTTP do NOT raise on 4xx/5xx — they return a response. A
@@ -95,6 +100,10 @@ class NtfyNotifier
     rescue => e
       record_failure!("#{e.class}: #{e.message}", exception: e)
       false
+    end
+
+    def app_url
+      ENV.fetch("APP_DOMAIN", "https://example.com").chomp("/")
     end
 
     private
@@ -128,21 +137,19 @@ class NtfyNotifier
       end
     end
 
-    def build_actions(call)
-      return nil unless call && call.id && call.from_number.present?
-      base = ENV.fetch("APP_DOMAIN", "https://example.com")
-      tok_s = NtfyActionToken.encode(call_id: call.id, action: "mark_spam")
-      tok_g = NtfyActionToken.encode(call_id: call.id, action: "report_spam_globally")
-      actions = [
-        "http, Mark spam, #{base}/ntfy/calls/#{call.id}/spam?t=#{tok_s}, method=POST, clear=true",
-        "http, Report globally, #{base}/ntfy/calls/#{call.id}/report_spam_globally?t=#{tok_g}, method=POST, clear=true"
-      ]
-      # Trusting "anonymous" once would let every withheld caller through.
-      if call.listable_number?
-        tok_w = NtfyActionToken.encode(call_id: call.id, action: "whitelist")
-        actions.unshift("http, Whitelist, #{base}/ntfy/calls/#{call.id}/whitelist?t=#{tok_w}, method=POST, clear=true")
-      end
-      actions.join("; ")
+    # ntfy's "simple" format: "," separates the fields and ";" the buttons,
+    # except inside double quotes. A malformed header makes ntfy refuse the
+    # whole push.
+    def actions_header(buttons)
+      buttons.map do |button|
+        fields = [ button.fetch(:action), quoted(button.fetch(:label)), quoted(button.fetch(:url)) ]
+        fields.push("method=POST", "clear=true") if button[:action] == "http"
+        fields.join(", ")
+      end.join("; ")
+    end
+
+    def quoted(value)
+      %("#{sanitize_header(value).delete('"\\\\')}")
     end
   end
 end

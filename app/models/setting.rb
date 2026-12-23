@@ -6,7 +6,7 @@ class Setting < ApplicationRecord
     "spam_sensitivity" => "0.5",
     "auto_delete_days" => "30",
     "auto_delete_transcripts_days" => "30",
-    "telnyx_phone_number" => "+390000000001"
+    "telnyx_phone_number" => "+390999000001"
   }.freeze
 
   ALLOWED_VOICES = GreetingCatalog::ALLOWED_VOICES

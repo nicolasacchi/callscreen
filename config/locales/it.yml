@@ -145,6 +145,9 @@ it:
         tod_afternoon_hour: "Inizio pomeriggio"
         tod_evening_hour: "Inizio sera"
         tod_night_hour: "Inizio notte"
+        call_mode: "Modalità delle chiamate"
+        quiet_from_hour: "Inizio di «Quando non disturbare»"
+        quiet_to_hour: "Fine di «Quando non disturbare»"
         voice_clone_active: "Voce clonata"
         voice_rotation_enabled: "Rotazione delle voci"
         voice_rotation_voices: "Voci in rotazione"
@@ -200,6 +203,7 @@ it:
               tod_hours_out_of_range: "Le ore di inizio delle fasce orarie devono essere numeri interi da 0 a 23"
               tod_hours_out_of_order: "Le fasce orarie devono essere in ordine: mattina < pomeriggio < sera < notte"
               tod_hours_not_distinct: "Le fasce orarie devono iniziare a ore diverse"
+              quiet_hours_incomplete: "Per «Quando non disturbare» indica sia l'inizio sia la fine, oppure lascia vuoti entrambi"
             email:
               blank: "non può essere vuota"
             password:
@@ -214,9 +218,10 @@ it:
               invalid: "deve essere in formato E.164 (+ e cifre)"
               country_code_required: "deve includere il prefisso internazionale (es. +393331234567)"
             forward_back_number:
-              invalid: "deve essere in formato E.164 (+ e cifre)"
+              invalid: "deve essere un numero di telefono (es. +393331234567) o un indirizzo SIP (es. sip:nome@example.com)"
               country_code_required: "deve includere il prefisso internazionale (es. +393331234567)"
               prefix_not_allowed: "deve iniziare con %{prefixes}"
+              sip_user_is_number: "non può essere un indirizzo SIP con un numero di telefono: prima della @ serve il nome di un account SIP (es. sip:nome@example.com)"
             railsdav_username:
               invalid: "può contenere solo lettere, cifre, punto, trattino e underscore"
             voice_rotation_voices:

@@ -121,8 +121,22 @@ class RailsdavCallEventJobTest < ActiveJob::TestCase
     assert_equal({
       "phone" => "+393331234567", "status" => "legit", "username" => "default", "call_id" => "rce-1",
       "summary" => "Chiede un preventivo per la caldaia.", "caller_name" => "Mario Rossi",
-      "caller_organization" => "Idraulica Rossi", "occurred_at" => @call.created_at.iso8601
+      "caller_organization" => "Idraulica Rossi", "occurred_at" => @call.created_at.iso8601,
+      "call_url" => "#{ENV["APP_DOMAIN"]}/admin/calls/#{@call.id}"
     }, sent)
+  end
+
+  test "a saved contact's call is reported once per finished status, not on every save" do
+    @call.update_columns(status: Call.statuses[:screening], contact_id: contacts(:vip).id,
+                         external_lookup_meta: { "policy" => "allow", "contact_id" => 5, "via" => "own" })
+    call = Call.find(@call.id)
+
+    %i[legit uncertain unknown voicemail completed].each do |status|
+      assert_enqueued_jobs 1, only: RailsdavCallEventJob do
+        call.update!(status: status)
+        call.update!(flow_state: "done", duration_seconds: call.duration_seconds.to_i + 1)
+      end
+    end
   end
 
   test "perform reports a call that has no AI classification" do

@@ -1,0 +1,75 @@
+it:
+  admin:
+    calling:
+      heading: "Quando chiama"
+      change: "Cambia"
+      open_contact: "Apri in rubrica"
+      unlistable: "Il numero è nascosto o non valido, quindi non puoi decidere solo per chi ha chiamato: varrebbe per tutti i numeri nascosti."
+      old_choice:
+        block:
+          now: "Ora queste chiamate vengono rifiutate."
+          clear: "Togli il blocco"
+        allow:
+          now: "Ora queste chiamate passano senza domande."
+          clear: "Torna a filtrarle"
+      choices:
+        allow:
+          label: "Fallo passare"
+          hint: "Nessuna domanda: il telefono squilla. Se ha già squillato o non rispondi, chi chiama lascia un messaggio."
+        screen:
+          label: "Filtra"
+          hint: "L'assistente chiede chi è e perché chiama."
+        voicemail:
+          label: "Segreteria"
+          hint: "Chi chiama lascia subito un messaggio, il telefono non squilla."
+        block:
+          label: "Blocca"
+          hint: "La chiamata viene rifiutata."
+        inherit:
+          label: "Come la rubrica"
+          hint: "Vale la scelta del gruppo o della rubrica."
+      sources:
+        contact: "Scelta fatta per questo contatto."
+        group: "Lo decide il gruppo «%{group}»."
+        addressbook: "Lo decide la rubrica «%{addressbook}»."
+        local: "Scelta fatta per questo numero, salvata solo qui."
+        unreachable: "La rubrica non risponde: per ora vale la scelta salvata qui."
+        unreachable_default: "La rubrica non risponde: per ora questo numero è trattato come uno sconosciuto."
+        spam_list: "Il numero è nella lista spam condivisa."
+        rule: "Lo decide una delle tue regole."
+        default: "Nessuna scelta per questo numero: è trattato come uno sconosciuto."
+      flash:
+        saved: "Fatto. Quando chiama: %{choice}."
+        pending: "Scelta ricevuta: %{choice}. La rubrica però non risponde: riproviamo da soli nei prossimi minuti."
+        unlistable: "Il numero è nascosto o non valido: non puoi scegliere cosa fare quando chiama."
+        invalid_policy: "Questa scelta non esiste."
+      routing:
+        title: "Perché è andata così"
+        screen: "La chiamata è stata filtrata: l'assistente chiede chi è e perché chiama."
+        spam: "La chiamata è stata bloccata."
+        ring:
+          ringing: "Abbiamo fatto squillare il tuo telefono."
+          answered: "Il tuo telefono ha squillato e hai risposto."
+          no_answer: "Il tuo telefono ha squillato ma nessuno ha risposto."
+        voicemail:
+          chosen: "La chiamata è andata subito in segreteria."
+          could_not_ring: "La chiamata è andata in segreteria perché non è stato possibile far squillare il tuo telefono."
+          quiet: "La chiamata è andata in segreteria perché era attivo «Non disturbare»."
+          no_target: "La chiamata è andata in segreteria perché non c'è un numero da far squillare."
+          own_number: "La chiamata è andata in segreteria perché arrivava dal tuo stesso numero."
+          diverts_everything: "La chiamata è andata in segreteria perché il tuo telefono devia tutte le chiamate."
+          already_rang: "La chiamata è andata in segreteria perché il tuo telefono aveva appena squillato."
+      basis:
+        contact: "Per questo contatto vale «%{choice}»."
+        group: "Per il gruppo «%{group}» vale «%{choice}»."
+        addressbook: "Per la tua rubrica vale «%{choice}»."
+        whitelist: "Il numero è tra quelli che fai passare."
+        rule: "Lo ha deciso una delle tue regole."
+        mode: "Era attivo «Aspetto una chiamata», che fa passare anche chi non conosci."
+        default: "Per questo numero non risultava nessuna scelta."
+      blocked:
+        railsdav: "Il numero è bloccato nella tua rubrica."
+        blacklist: "Il numero è tra quelli bloccati."
+        rule: "Lo ha deciso una delle tue regole."
+        rate_limit: "Il numero aveva chiamato troppe volte in pochi minuti."
+        spam_db_global: "Il numero è nella lista spam condivisa."

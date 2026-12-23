@@ -1,0 +1,33 @@
+<%# Locals: current (CurrentCallPolicy), url (receives the POST), confirm_block (question to ask before blocking, optional). %>
+<section class="card" aria-labelledby="call-policy-heading">
+  <% if current.listable? %>
+    <details class="policy">
+      <summary class="policy-summary">
+        <h3 id="call-policy-heading"><%= t("admin.calling.heading") %></h3>
+        <strong class="policy-current"><%= call_policy_label(current.policy) %></strong>
+        <small class="policy-source"><%= call_policy_source(current) %></small>
+        <span class="policy-change"><%= t("admin.calling.change") %></span>
+      </summary>
+      <div class="policy-choices" role="group" aria-labelledby="call-policy-heading">
+        <% current.choices.each do |policy| %>
+          <%= button_to url, params: { policy: policy }, class: "policy-choice policy-#{policy}",
+                        aria: { pressed: policy == current.policy },
+                        data: { turbo_confirm: (local_assigns[:confirm_block] if policy == "block") } do %>
+            <strong><%= call_policy_label(policy) %></strong>
+            <small><%= t("admin.calling.choices.#{policy}.hint") %></small>
+          <% end %>
+        <% end %>
+      </div>
+    </details>
+    <% if current.contact_url.present? %>
+      <p class="policy-link"><%= link_to t("admin.calling.open_contact"), current.contact_url, class: "btn" %></p>
+    <% end %>
+  <% else %>
+    <h3 id="call-policy-heading"><%= t("admin.calling.heading") %></h3>
+    <p class="policy-source"><%= t("admin.calling.unlistable") %></p>
+    <% if current.policy %>
+      <p class="policy-old"><%= t("admin.calling.old_choice.#{current.policy}.now") %></p>
+      <%= button_to t("admin.calling.old_choice.#{current.policy}.clear"), url, params: { policy: "screen" }, class: "btn policy-clear" %>
+    <% end %>
+  <% end %>
+</section>

@@ -1,0 +1,75 @@
+en:
+  admin:
+    calling:
+      heading: "When they call"
+      change: "Change"
+      open_contact: "Open in address book"
+      unlistable: "The number is withheld or not valid, so you cannot decide for this caller alone: it would apply to every withheld number."
+      old_choice:
+        block:
+          now: "These calls are being rejected."
+          clear: "Remove the block"
+        allow:
+          now: "These calls get through without questions."
+          clear: "Screen them again"
+      choices:
+        allow:
+          label: "Let through"
+          hint: "No questions: your phone rings. If it has just rung or you do not answer, they leave a message."
+        screen:
+          label: "Screen"
+          hint: "The assistant asks who it is and why they are calling."
+        voicemail:
+          label: "Voicemail"
+          hint: "They leave a message right away, your phone does not ring."
+        block:
+          label: "Block"
+          hint: "The call is rejected."
+        inherit:
+          label: "Same as the address book"
+          hint: "The choice of the group or the address book applies."
+      sources:
+        contact: "Chosen for this contact."
+        group: "Decided by the group “%{group}”."
+        addressbook: "Decided by the address book “%{addressbook}”."
+        local: "Chosen for this number, saved only here."
+        unreachable: "The address book is not answering: for now the choice saved here applies."
+        unreachable_default: "The address book is not answering: for now this number is treated as unknown."
+        spam_list: "The number is on the shared spam list."
+        rule: "Decided by one of your rules."
+        default: "No choice for this number: it is treated as unknown."
+      flash:
+        saved: "Done. When they call: %{choice}."
+        pending: "Choice received: %{choice}. The address book is not answering, though: we will keep trying over the next few minutes."
+        unlistable: "The number is withheld or not valid: you cannot choose what happens when it calls."
+        invalid_policy: "There is no such choice."
+      routing:
+        title: "Why it went this way"
+        screen: "The call was screened: the assistant asks who it is and why they are calling."
+        spam: "The call was blocked."
+        ring:
+          ringing: "We made your phone ring."
+          answered: "Your phone rang and you answered."
+          no_answer: "Your phone rang but nobody answered."
+        voicemail:
+          chosen: "The call went straight to voicemail."
+          could_not_ring: "The call went to voicemail because your phone could not be made to ring."
+          quiet: "The call went to voicemail because “Do not disturb” was on."
+          no_target: "The call went to voicemail because there is no number to ring."
+          own_number: "The call went to voicemail because it came from your own number."
+          diverts_everything: "The call went to voicemail because your phone diverts every call."
+          already_rang: "The call went to voicemail because your phone had just rung."
+      basis:
+        contact: "“%{choice}” applies to this contact."
+        group: "“%{choice}” applies to the group “%{group}”."
+        addressbook: "“%{choice}” applies to your address book."
+        whitelist: "The number is one you let through."
+        rule: "One of your rules decided it."
+        mode: "“I'm expecting a call” was on, which lets people you don't know through too."
+        default: "There was no choice on record for this number."
+      blocked:
+        railsdav: "The number is blocked in your address book."
+        blacklist: "The number is one of those blocked."
+        rule: "One of your rules decided it."
+        rate_limit: "The number had called too many times within a few minutes."
+        spam_db_global: "The number is on the shared spam list."

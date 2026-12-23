@@ -59,6 +59,12 @@ class NormalizeNumbersTest < ActiveSupport::TestCase
     assert_includes out, "4 changed, 1 collisions"
   end
 
+  test "a SIP address to forward to is neither rewritten nor listed as doubtful" do
+    @other.update_columns(forward_back_number: "sip:user3331234567@example.com")
+    refute_includes run_task(apply: "1"), "sip:"
+    assert_equal "sip:user3331234567@example.com", @other.reload.forward_back_number
+  end
+
   test "two tenants with one number in two spellings are left alone" do
     @other.update_columns(mobile_number: "+393331234567")
     assert_match(/^COLLISION Tenant mobile_number \+393331234567/, run_task(apply: "1"))

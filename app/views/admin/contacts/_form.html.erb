@@ -17,16 +17,6 @@
     <%= f.text_field :name %>
   </div>
 
-  <div class="form-group form-check">
-    <%= f.check_box :whitelisted %>
-    <%= f.label :whitelisted, t("admin.contacts.form.whitelisted") %>
-  </div>
-
-  <div class="form-group form-check">
-    <%= f.check_box :blacklisted %>
-    <%= f.label :blacklisted, t("admin.contacts.form.blacklisted") %>
-  </div>
-
   <div class="form-group">
     <%= f.label :notes, t("admin.contacts.notes") %>
     <%= f.text_area :notes %>

@@ -74,6 +74,9 @@ en:
     attributes:
       tenant:
         max_recording_seconds: "Max voicemail length"
+        forward_back_number: "Forward number"
+        quiet_from_hour: "Do not disturb start"
+        quiet_to_hour: "Do not disturb end"
     errors:
       or_connector: " or "
       models:
@@ -83,6 +86,7 @@ en:
               tod_hours_out_of_range: "time-of-day hours must be integers in 0..23"
               tod_hours_out_of_order: "time-of-day hours must be in order: morning < afternoon < evening < night"
               tod_hours_not_distinct: "time-of-day hours must be distinct"
+              quiet_hours_incomplete: "Do not disturb hours need both a start and an end, or neither"
             password:
               required_for_new_tenant: "is required for a new tenant"
             slug:
@@ -94,9 +98,10 @@ en:
               invalid: "must be E.164 (+digits)"
               country_code_required: "must include the country code (e.g. +393331234567)"
             forward_back_number:
-              invalid: "must be E.164 (+digits)"
+              invalid: "must be a phone number (e.g. +393331234567) or a SIP address (e.g. sip:name@example.com)"
               country_code_required: "must include the country code (e.g. +393331234567)"
               prefix_not_allowed: "must start with %{prefixes}"
+              sip_user_is_number: "cannot be a SIP address with a phone number: the part before the @ must be the name of a SIP account (e.g. sip:name@example.com)"
             railsdav_username:
               invalid: "letters, digits, dot, hyphen, underscore only"
             voice_rotation_voices:

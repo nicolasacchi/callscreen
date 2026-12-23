@@ -63,6 +63,42 @@ class ReconcileStuckScreeningsJobTest < ActiveJob::TestCase
     assert_equal "unknown", call.reload.status
   end
 
+  def voicemail_without_message(sid, flow_state:, age:, **attrs)
+    call = @tenant.calls.create!(call_sid: sid, call_control_id: sid, from_number: "+390000000050",
+                                 status: :recording, flow_state: flow_state, **attrs)
+    call.update_columns(created_at: age.ago, updated_at: age.ago)
+    call
+  end
+
+  test "a voicemail that ended without a message is reported as a missed call" do
+    call = voicemail_without_message("rs-vm-1", flow_state: "done", age: 20.minutes)
+    assert_enqueued_jobs 1, only: NotifyJob do
+      2.times { ReconcileStuckScreeningsJob.new.perform }
+    end
+    assert_equal "unknown", call.reload.status
+  end
+
+  test "a voicemail whose hangup event was lost is closed and reported" do
+    call = voicemail_without_message("rs-vm-2", flow_state: "recording", age: 20.minutes)
+    hangup = stub_request(:post, "https://api.telnyx.com/v2/calls/rs-vm-2/actions/hangup").to_return(status: 200, body: "{}")
+    assert_enqueued_jobs 1, only: NotifyJob do
+      ReconcileStuckScreeningsJob.new.perform
+    end
+    assert_requested hangup # the caller may still be on the line
+    assert_equal %w[unknown done], [ call.reload.status, call.flow_state ]
+  end
+
+  test "a long voicemail is left alone while it records and while its file is on the way" do
+    recording = voicemail_without_message("rs-vm-3", flow_state: "recording", age: 11.minutes)
+    just_ended = voicemail_without_message("rs-vm-4", flow_state: "done", age: 11.minutes)
+    just_ended.update_columns(updated_at: 1.minute.ago)
+
+    assert_no_enqueued_jobs only: NotifyJob do
+      ReconcileStuckScreeningsJob.new.perform
+    end
+    assert_equal %w[recording recording], [ recording, just_ended ].map { |call| call.reload.status }
+  end
+
   test "leaves an already-classified call alone" do
     call = @tenant.calls.create!(call_sid: "rs-5", call_control_id: "rs-5", from_number: "+390000000005",
                                  status: :legit, recording_url: "https://x/a.wav")

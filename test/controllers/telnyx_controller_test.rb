@@ -15,8 +15,13 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
                     forward_back_number: nil,
                     railsdav_username: "default",
                     mobile_number: "+393990000001")
+    # The push sent while the operator's phone rings goes out from the webhook.
+    @push_stub = stub_request(:post, %r{\Ahttp://ntfy\.test/})
   end
 
+  # Not the number the test calls are diverted from: ringing that one again
+  # would be pointless and is skipped.
+  RING_TO      = "+393990000009"
   CCID         = "v3:test-call-control-id-1"
   TENANT_TO    = "+390123456789"   # default tenant fixture mobile_number is +390123456789
   CALLER_FROM  = "+393335551234"
@@ -337,7 +342,7 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "whitelisted contact triggers transfer to tenant.forward_back_number" do
-    @tenant.update!(forward_back_number: "+393990000001")
+    @tenant.update!(forward_back_number: RING_TO)
     @tenant.contacts.create!(phone: CALLER_FROM, whitelisted: true)
     transfer_stub = stub_action(CCID, :transfer)
 
@@ -354,7 +359,7 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
     ENV["FORWARD_NUMBER"] = "+393990000009"
     stub_action(CCID, :transfer)
 
-    post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
+    post_event initiated_payload
 
     assert_requested :post, "https://api.telnyx.com/v2/calls/#{CCID}/actions/transfer",
                      body: hash_including("to" => "+393990000002")
@@ -362,8 +367,8 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
     ENV["FORWARD_NUMBER"] = prev_forward
   end
 
-  test "an allowed call is reported to railsdav once, after the transfer was sent" do
-    @tenant.update!(forward_back_number: "+393990000001")
+  test "an allowed call is reported to railsdav once, when somebody answers it" do
+    @tenant.update!(forward_back_number: RING_TO)
     @tenant.contacts.create!(phone: CALLER_FROM, whitelisted: true)
     stub_action(CCID, :transfer)
 
@@ -371,18 +376,42 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
       stub_request(:get, %r{railsdav\.test:3000/api/contact_lookup}).to_return(
         status: 200, headers: { "Content-Type" => "application/json" }, body: { match: false }.to_json
       )
-      assert_enqueued_jobs 1, only: RailsdavCallEventJob do
+      assert_no_enqueued_jobs only: RailsdavCallEventJob do
         post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
       end
+      call = Call.find_by!(call_control_id: CCID)
+      assert_enqueued_jobs 1, only: RailsdavCallEventJob do
+        post_event dialled_leg_event("call.answered", call)
+        post_event event_envelope("call.bridged")
+        post_event event_envelope("call.hangup")
+      end
+      assert_equal "legit", call.reload.status
+    end
+  end
+
+  test "a stranger who hangs up while the phone rings is reported as unknown, never as legit" do
+    @tenant.update!(forward_back_number: RING_TO)
+    @tenant.update_columns(call_mode: "open", call_mode_until: nil)
+    stub_action(CCID, :transfer)
+
+    with_railsdav_env do
+      stub_railsdav_unknown(CALLER_FROM, spam_global: false)
+      post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
+      assert_no_enqueued_jobs only: RailsdavCallEventJob
+
+      call = Call.find_by!(call_control_id: CCID)
+      assert_enqueued_jobs 1, only: RailsdavCallEventJob do
+        post_event event_envelope("call.hangup")
+        post_event dialled_leg_event("call.hangup", call)
+      end
+      assert_equal "unknown", call.reload.status
     end
   end
 
   test "an allowed call that falls to voicemail is not reported until the recording arrives" do
     @tenant.update!(forward_back_number: nil, mobile_number: nil)
     @tenant.contacts.create!(phone: CALLER_FROM, whitelisted: true)
-    stub_action(CCID, :speak)
-    stub_action(CCID, :playback_start)
-    stub_action(CCID, :record_start)
+    stub_action(CCID, :answer)
     prev_forward = ENV["FORWARD_NUMBER"]
     ENV["FORWARD_NUMBER"] = nil
 
@@ -394,7 +423,9 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
         post_event initiated_payload
       end
     end
-    assert_equal "recording", Call.find_by!(call_control_id: CCID).status
+    call = Call.find_by!(call_control_id: CCID)
+    assert_equal "recording", call.status
+    assert_equal "no_target", call.ring_skip
   ensure
     ENV["FORWARD_NUMBER"] = prev_forward
   end
@@ -411,17 +442,18 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
 
   # === Railsdav (centralized contacts) integration ===
 
-  test "railsdav policy=block rejects without LLM" do
+  test "railsdav policy=block rejects without LLM and without a push" do
     with_railsdav_env do
       stub_railsdav(CALLER_FROM, username: "default", policy: "block", name: "Mario Spam", addressbook: "Family")
       reject_stub = stub_action(CCID, :reject)
 
-      assert_enqueued_jobs 1, only: NotifyJob do
+      assert_no_enqueued_jobs only: NotifyJob do
         post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
       end
       assert_requested reject_stub
       call = Call.find_by!(call_control_id: CCID)
       assert_equal "spam", call.status
+      assert_equal "spam", call.routing_disposition
       # Rejected callers don't earn a Contact row (pure growth); the railsdav
       # reputation snapshot on the Call still carries the central context.
       assert_nil call.contact
@@ -430,7 +462,7 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "railsdav policy=allow transfers to forward_back_number" do
-    @tenant.update!(forward_back_number: "+393990000001")
+    @tenant.update!(forward_back_number: RING_TO)
     with_railsdav_env do
       stub_railsdav(CALLER_FROM, username: "default", policy: "allow", name: "Mama", addressbook: "Family")
       transfer_stub = stub_action(CCID, :transfer)
@@ -462,9 +494,7 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
 
   test "spam_global match in default silent mode → reject + spam_db_global source" do
     with_railsdav_env do
-      stub_railsdav(CALLER_FROM, username: "default", policy: "screen",
-                    name: "Robocall", addressbook: "Public",
-                    spam_global: true)
+      stub_railsdav_unknown(CALLER_FROM, spam_global: true)
       reject_stub = stub_action(CCID, :reject)
       answer_stub = stub_action(CCID, :answer)
 
@@ -479,37 +509,25 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "spam_global hits even when railsdav has no contact (match: false + spam_global: true)" do
+  test "a contact saved in the address book is screened even when the global spam list has the number" do
     with_railsdav_env do
-      # Number not in any address book, but in the global spam DB —
-      # the typical spam-DB hit shape.
-      stub_request(:get, "http://railsdav.test:3000/api/contact_lookup")
-        .with(query: { phone: CALLER_FROM, username: "default" })
-        .to_return(
-          status: 200,
-          body: {
-            match: false,
-            spam_global: true,
-            spam_metadata: { source: "feed:tellows", report_count: 12, first_reported_at: "2026-03-01T00:00:00Z" }
-          }.to_json,
-          headers: { "Content-Type" => "application/json" }
-        )
-      reject_stub = stub_action(CCID, :reject)
+      stub_railsdav(CALLER_FROM, username: "default", policy: "screen",
+                    name: "Acquaintance", addressbook: "Work", spam_global: true)
+      answer_stub = stub_action(CCID, :answer)
 
       post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
 
-      assert_requested reject_stub
+      assert_requested answer_stub
       call = Call.find_by!(call_control_id: CCID)
-      assert_equal "spam_db_global", call.ai_classification_source
+      assert_equal "screening", call.status
+      assert call.spam_global?
     end
   end
 
   test "spam_global match in polite_disclose mode → answer + flow_state=spam_disclose_playing" do
     @tenant.update!(spam_response_mode: "polite_disclose")
     with_railsdav_env do
-      stub_railsdav(CALLER_FROM, username: "default", policy: "screen",
-                    name: "Robocall", addressbook: "Public",
-                    spam_global: true)
+      stub_railsdav_unknown(CALLER_FROM, spam_global: true)
       answer_stub = stub_action(CCID, :answer)
       reject_stub = stub_action(CCID, :reject)
 
@@ -526,9 +544,7 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
   test "spam_global match in time_waster mode → answer + flow_state=troll_playing" do
     @tenant.update!(spam_response_mode: "time_waster")
     with_railsdav_env do
-      stub_railsdav(CALLER_FROM, username: "default", policy: "screen",
-                    name: "Robocall", addressbook: "Public",
-                    spam_global: true)
+      stub_railsdav_unknown(CALLER_FROM, spam_global: true)
       answer_stub = stub_action(CCID, :answer)
 
       post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
@@ -541,7 +557,7 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "railsdav policy=allow OVERRIDES spam_global=true (operator allowlist wins)" do
-    @tenant.update!(forward_back_number: "+393990000001")
+    @tenant.update!(forward_back_number: RING_TO)
     with_railsdav_env do
       stub_railsdav(CALLER_FROM, username: "default", policy: "allow",
                     name: "Mama", addressbook: "Family",
@@ -559,12 +575,10 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "local whitelist OVERRIDES spam_global=true (operator allowlist wins)" do
-    @tenant.update!(forward_back_number: "+393990000001")
+    @tenant.update!(forward_back_number: RING_TO)
     @tenant.contacts.create!(phone: CALLER_FROM, whitelisted: true)
     with_railsdav_env do
-      stub_railsdav(CALLER_FROM, username: "default", policy: "screen",
-                    name: "Friend", addressbook: "Public",
-                    spam_global: true)
+      stub_railsdav_unknown(CALLER_FROM, spam_global: true)
       transfer_stub = stub_action(CCID, :transfer)
 
       post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
@@ -758,7 +772,7 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
     assert_equal "done", Call.find_by!(call_control_id: CCID).flow_state
   end
 
-  # === call.recording.saved → ScreeningJob (or TranscribeRecordingJob for legacy) ===
+  # === call.recording.saved → ScreeningJob (or TranscribeRecordingJob for a voicemail) ===
 
   test "recording.saved in screening_recording → enqueue ScreeningJob + immediate goodbye" do
     seed_call(flow_state: "screening_recording")
@@ -790,7 +804,7 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
     cleanup_greeting_files
   end
 
-  test "recording.saved in legacy 'recording' state → enqueue TranscribeRecordingJob + hangup" do
+  test "recording.saved for a voicemail → enqueue TranscribeRecordingJob + hangup" do
     seed_call(flow_state: "recording")
     hangup_stub = stub_action(CCID, :hangup)
 
@@ -1197,6 +1211,34 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
     assert_equal "screening", call.status
   end
 
+  test "a caller who hangs up on the greeting is reported as abandoned, not recorded" do
+    seed_call(flow_state: "screening_prompt_playing", contact: contacts(:regular))
+    record_stub = stub_action(CCID, :record_start)
+
+    assert_no_enqueued_jobs only: ScreeningJob do
+      assert_enqueued_jobs 1, only: NotifyJob do
+        post_event event_envelope("call.playback.ended", { "call_control_id" => CCID, "status" => "call_hangup" })
+        post_event event_envelope("call.hangup")
+        post_event recording_saved_payload(url: "https://api.telnyx.com/v2/recordings/whole.mp3", format: "mp3")
+      end
+    end
+    assert_not_requested record_stub
+    call = Call.find_by!(call_control_id: CCID)
+    assert_equal "unknown", call.status
+    assert_nil call.recording_url
+  end
+
+  test "Telnyx's own recording of the whole call never replaces the caller's message" do
+    seed_call(flow_state: "screening_recording", contact: contacts(:regular))
+    post_event event_envelope("call.hangup")
+
+    assert_enqueued_jobs 1, only: ScreeningJob do
+      post_event recording_saved_payload(url: "https://api.telnyx.com/v2/recordings/whole.mp3", format: "mp3")
+      post_event recording_saved_payload(url: "https://api.telnyx.com/v2/recordings/ours.wav", format: "wav")
+    end
+    assert_equal "https://api.telnyx.com/v2/recordings/ours.wav", Call.find_by!(call_control_id: CCID).recording_url
+  end
+
   test "a duplicate late recording delivery does not classify the call twice" do
     seed_call(flow_state: "screening_recording", contact: contacts(:regular))
     post_event event_envelope("call.hangup")
@@ -1327,7 +1369,7 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "recording.saved on the legacy voicemail path reports the completed call to railsdav" do
+  test "recording.saved for a voicemail reports the completed call to railsdav" do
     with_railsdav_env do
       seed_call(flow_state: "recording")
       stub_action(CCID, :hangup)
@@ -1454,26 +1496,564 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
   # === P0-2 / REL-1: a failed transfer must fall back to voicemail ===
 
   test "failed transfer falls back to voicemail instead of stranding the caller in transfer_dialing" do
-    @tenant.update!(forward_back_number: "+393990000001")
+    @tenant.update!(forward_back_number: RING_TO)
     @tenant.contacts.create!(phone: CALLER_FROM, whitelisted: true)
     # Telnyx rejects the transfer command (e.g. invalid destination → 422).
     failed_transfer = stub_request(:post, "https://api.telnyx.com/v2/calls/#{CCID}/actions/transfer")
                         .to_return(status: 422, body: '{"errors":[{"detail":"bad"}]}',
                                    headers: { "Content-Type" => "application/json" })
-    # Voicemail prompt plays via speak or playback_start depending on whether a
-    # rendered WAV exists; record_start always fires once voicemail is reached.
-    stub_action(CCID, :speak)
-    stub_action(CCID, :playback_start)
-    record_stub = stub_action(CCID, :record_start)
+    # No recording yet: nothing can be played or recorded on an unanswered call.
+    answer_stub = stub_action(CCID, :answer)
 
     post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
 
     assert_requested failed_transfer
-    # A failed transfer must fall through to voicemail capture, not strand the leg.
-    assert_requested record_stub
+    assert_requested answer_stub
     call = Call.find_by!(call_control_id: CCID)
-    assert_equal "recording", call.flow_state, "must not be left stranded in transfer_dialing"
+    assert_equal "voicemail_answering", call.flow_state, "must not be left stranded in transfer_dialing"
     assert_equal "recording", call.status
+    assert_equal({ "disposition" => "voicemail", "basis" => "whitelist" }, call.routing, "the phone never rang")
+    assert_not_requested @push_stub
+  end
+
+  # === Ring, no answer, voicemail ===
+
+  test "an allowed caller rings the operator's phone and the push goes out while it rings" do
+    @tenant.update!(forward_back_number: RING_TO)
+    @tenant.contacts.create!(phone: CALLER_FROM, whitelisted: true)
+    transfer = nil
+    stub_request(:post, action_url(CCID, :transfer))
+      .with { |req| transfer = JSON.parse(req.body); true }
+      .to_return(status: 200, body: "{}")
+
+    post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
+
+    call = Call.find_by!(call_control_id: CCID)
+    assert_equal RING_TO, transfer["to"]
+    assert_equal 15, transfer["timeout_secs"]
+    assert_equal "ring:#{call.id}", Base64.strict_decode64(transfer["target_leg_client_state"])
+    assert_equal "transfer_dialing", call.flow_state
+    assert_equal({ "disposition" => "ring", "basis" => "whitelist", "ring" => "ringing" }, call.routing)
+    assert_equal 408, call.redirect_cause
+    assert_requested @push_stub, times: 1
+    assert_nil call.notified_at, "the push about a later voicemail must still go out"
+  end
+
+  test "nobody answers: the caller hears the prompt, then the beep, and leaves a message" do
+    call = seed_ringing_call
+    answer_stub = stub_action(CCID, :answer)
+    prompt_stub = stub_prompt
+    record = nil
+    record_stub = stub_request(:post, action_url(CCID, :record_start))
+                    .with { |req| record = JSON.parse(req.body); true }
+                    .to_return(status: 200, body: "{}")
+    hangup_stub = stub_action(CCID, :hangup)
+
+    post_event dialled_leg_event("call.hangup", call)
+    assert_requested answer_stub
+    assert_not_requested prompt_stub
+    assert_equal %w[voicemail_answering recording no_answer], [ call.reload.flow_state, call.status, call.ring_result ]
+
+    post_event answered_payload
+    assert_requested prompt_stub
+    assert_not_requested record_stub
+    assert_equal "voicemail_prompt_playing", call.reload.flow_state
+
+    post_event event_envelope("call.speak.ended")
+    assert_equal "recording", call.reload.flow_state
+    assert_equal [ true, 120, 6 ], record.values_at("play_beep", "max_length", "timeout_secs")
+
+    assert_enqueued_jobs 1, only: TranscribeRecordingJob do
+      post_event recording_saved_payload(url: "https://api.telnyx.com/v2/recordings/vm.wav")
+    end
+    assert_requested hangup_stub
+    assert_equal "completed", call.reload.status
+  end
+
+  test "each voicemail step runs once when Telnyx delivers its events twice" do
+    call = seed_ringing_call
+    answer_stub = stub_action(CCID, :answer)
+    prompt_stub = stub_prompt
+    record_stub = stub_action(CCID, :record_start)
+
+    2.times { post_event dialled_leg_event("call.hangup", call) }
+    2.times { post_event answered_payload }
+    2.times { post_event event_envelope("call.playback.ended") }
+    post_event dialled_leg_event("call.hangup", call)
+
+    [ answer_stub, prompt_stub, record_stub ].each { |stub| assert_requested stub, times: 1 }
+    assert_equal "recording", call.reload.flow_state
+  end
+
+  test "a ringing phone that diverts back to us is refused and the caller reaches voicemail" do
+    @tenant.update!(forward_back_number: RING_TO)
+    @tenant.contacts.create!(phone: CALLER_FROM, whitelisted: true)
+    stub_action(CCID, :transfer)
+    answer_stub = stub_action(CCID, :answer)
+    post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
+    original = Call.find_by!(call_control_id: CCID)
+
+    diverted = history_info_for(RING_TO)
+    returning = {
+      "showing the number that was called" => initiated_payload(ccid: "v3:loop-1", from: TENANT_TO),
+      "showing our Telnyx number"          => initiated_payload(ccid: "v3:loop-2", from: Setting.get("telnyx_phone_number")),
+      "showing the original caller"        => initiated_payload(ccid: "v3:loop-3", history_info: diverted),
+      "showing nobody"                     => initiated_payload(ccid: "v3:loop-4", from: "anonymous", history_info: diverted)
+    }
+    returning.each do |how, payload|
+      ccid = payload.dig("data", "payload", "call_control_id")
+      reject_stub = stub_request(:post, action_url(ccid, :reject)).with(body: hash_including("cause" => "USER_BUSY"))
+      assert_no_difference -> { [ Call.count, Contact.count ].sum }, how do
+        assert_no_enqueued_jobs(only: NotifyJob) { post_event payload }
+      end
+      assert_requested reject_stub
+    end
+    assert_requested @push_stub, times: 1 # the one for the original call
+
+    post_event dialled_leg_event("call.hangup", original)
+    assert_requested answer_stub
+    assert_equal "voicemail_answering", original.reload.flow_state
+  end
+
+  test "a call from our own number is refused also after the ring is over" do
+    seed_call(flow_state: "voicemail_answering", status: :recording)
+    reject_stub = stub_action("v3:loop-late", :reject)
+
+    assert_no_difference -> { Call.count } do
+      2.times { post_event initiated_payload(ccid: "v3:loop-late", from: TENANT_TO, history_info: history_info_for(RING_TO)) }
+    end
+    assert_requested reject_stub, times: 2
+  end
+
+  test "somebody calling from another owner's dedicated number is a caller like any other" do
+    tenants(:other).update!(dedicated_number: "+390299999999")
+    answer_stub = stub_action(CCID, :answer)
+    post_event initiated_payload(from: "+390299999999", history_info: history_info_for(@tenant.mobile_number))
+    assert_requested answer_stub
+    assert_equal "screening", Call.find_by!(call_control_id: CCID).status
+  end
+
+  test "a returning call is recognised when it resolves to another tenant than the one it rings for" do
+    other = tenants(:other)
+    other.update!(forward_back_number: RING_TO)
+    other.calls.create!(call_sid: "v3:other-ringing", call_control_id: "v3:other-ringing", status: :legit,
+                        flow_state: "transfer_dialing", from_number: CALLER_FROM, to_number: TENANT_TO)
+    reject_stub = stub_action(CCID, :reject)
+
+    # RING_TO is nobody's mobile number, so this one falls to the default tenant.
+    assert_no_difference -> { Call.count } do
+      post_event initiated_payload(history_info: history_info_for(RING_TO))
+    end
+    assert_requested reject_stub
+  end
+
+  test "a second person diverted from the phone while it rings is treated as a normal caller" do
+    @tenant.update!(forward_back_number: RING_TO)
+    @tenant.contacts.create!(phone: "+393335550001", whitelisted: true)
+    seed_ringing_call
+    busy = history_info_for(RING_TO, cause: 486)
+
+    { "+393335550000" => "answered", "+393335550001" => "voicemail_answering" }.each do |from, flow_state|
+      ccid = "v3:second-#{from.last(4)}"
+      answer_stub = stub_action(ccid, :answer)
+
+      post_event initiated_payload(ccid: ccid, from: from, history_info: busy)
+
+      assert_requested answer_stub
+      assert_equal flow_state, Call.find_by!(call_control_id: ccid).flow_state
+    end
+  end
+
+  test "a phone that just diverted the call to us is not rung again" do
+    @tenant.contacts.create!(phone: CALLER_FROM, whitelisted: true)
+    { 408 => "already_rang", 302 => "diverts_everything" }.each do |cause, skip|
+      ccid = "v3:diverted-#{cause}"
+      answer_stub = stub_action(ccid, :answer)
+
+      post_event initiated_payload(ccid: ccid, history_info: history_info_for(@tenant.mobile_number, cause: cause))
+
+      assert_requested answer_stub
+      call = Call.find_by!(call_control_id: ccid)
+      assert_equal "voicemail_answering", call.flow_state
+      assert_equal({ "disposition" => "voicemail", "basis" => "whitelist", "ring_skip" => skip }, call.routing)
+      assert_equal cause, call.redirect_cause
+    end
+    assert_not_requested @push_stub
+  end
+
+  test "a contact set to voicemail goes straight to a message" do
+    @tenant.update!(forward_back_number: RING_TO)
+    with_railsdav_env do
+      stub_railsdav(CALLER_FROM, username: "default", policy: "voicemail", name: "Zio", addressbook: "Family",
+                    policy_source: "group", policy_group: "Parenti", contact_url: "https://contacts.example.com/contacts/1")
+      answer_stub = stub_action(CCID, :answer)
+
+      post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
+
+      assert_requested answer_stub
+      call = Call.find_by!(call_control_id: CCID)
+      assert_equal "voicemail_answering", call.flow_state
+      assert_equal({ "disposition" => "voicemail", "basis" => "group", "group" => "Parenti" }, call.routing)
+      assert_equal "https://contacts.example.com/contacts/1", call.external_contact_url
+      assert_not_requested @push_stub
+    end
+  end
+
+  test "the end of a conversation is not mistaken for an unanswered ring" do
+    call = seed_ringing_call
+    post_event event_envelope("call.bridged")
+    post_event dialled_leg_event("call.hangup", call)
+
+    # No answer stub: answering the caller again would raise in WebMock.
+    assert_response :success
+    assert_equal %w[bridged legit answered], [ call.reload.flow_state, call.status, call.ring_result ]
+  end
+
+  test "a bridge reported only for the dialled leg counts as answered" do
+    call = seed_ringing_call
+    post_event dialled_leg_event("call.bridged", call)
+    assert_equal %w[bridged answered], [ call.reload.flow_state, call.ring_result ]
+    assert_not_nil call.answered_at
+  end
+
+  test "a transfer that connects although its command looked refused counts as answered" do
+    call = seed_call(flow_state: "voicemail_answering", status: :recording,
+                     routing: { "disposition" => "voicemail", "basis" => "whitelist" })
+    post_event dialled_leg_event("call.bridged", call)
+    assert_equal %w[bridged legit], [ call.reload.flow_state, call.status ]
+    assert_equal({ "disposition" => "ring", "basis" => "whitelist", "ring" => "answered" }, call.routing)
+  end
+
+  test "a transfer that connects after the beep turns the message into a conversation" do
+    call = seed_call(flow_state: "recording", status: :recording,
+                     routing: { "disposition" => "voicemail", "basis" => "whitelist" })
+    stop_stub = stub_action(CCID, :record_stop)
+
+    post_event dialled_leg_event("call.bridged", call)
+    post_event event_envelope("call.bridged")
+    # No hangup stub: cutting the conversation would raise in WebMock.
+    assert_no_enqueued_jobs only: TranscribeRecordingJob do
+      post_event recording_saved_payload(url: "https://api.telnyx.com/v2/recordings/half.wav")
+    end
+
+    assert_requested stop_stub, times: 1
+    assert_equal %w[bridged legit answered], [ call.reload.flow_state, call.status, call.ring_result ]
+    assert_nil call.recording_url
+  end
+
+  test "a conversation whose bridge events were lost is neither missed nor cut by the sweep" do
+    call = seed_ringing_call
+    post_event dialled_leg_event("call.answered", call)
+    post_event answered_payload
+    assert_equal %w[bridged answered], [ call.reload.flow_state, call.ring_result ]
+    assert_not_nil call.answered_at
+
+    call.update_columns(updated_at: 11.minutes.ago)
+    SweepStuckCallsJob.new.perform # no hangup stub
+
+    post_event dialled_leg_event("call.hangup", call)
+    post_event event_envelope("call.hangup")
+    assert_not_requested :post, action_url(CCID, :answer)
+    assert_equal %w[done legit answered], [ call.reload.flow_state, call.status, call.ring_result ]
+  end
+
+  test "a call marked as spam while it rings stays spam, answered or not" do
+    { "call.bridged" => "bridged", "call.hangup" => "done" }.each do |event, flow_state|
+      call = seed_ringing_call
+      call.update!(status: :spam)
+      assert_no_enqueued_jobs(only: NotifyJob) { post_event event_envelope(event) }
+      assert_equal [ flow_state, "spam" ], [ call.reload.flow_state, call.status ]
+      call.destroy!
+    end
+  end
+
+  test "a call marked as spam leads to no message: not when the ring ends, not when one was being left" do
+    hangup = stub_action(CCID, :hangup)
+    call = seed_ringing_call
+    call.update!(status: :spam)
+    post_event dialled_leg_event("call.hangup", call)
+    assert_equal %w[done spam], [ call.reload.flow_state, call.status ]
+    assert_requested hangup, times: 1
+
+    call.update!(flow_state: "recording")
+    post_event recording_saved_payload(url: "https://api.telnyx.com/v2/recordings/x.wav")
+    assert_equal %w[done spam], [ call.reload.flow_state, call.status ]
+  end
+
+  test "a caller who hangs up while the phone rings is not answered afterwards" do
+    call = seed_ringing_call
+    assert_no_enqueued_jobs only: NotifyJob do
+      post_event event_envelope("call.hangup")
+      post_event dialled_leg_event("call.hangup", call)
+    end
+    assert_not_requested :post, action_url(CCID, :answer)
+    assert_equal %w[done unknown no_answer], [ call.reload.flow_state, call.status, call.ring_result ]
+  end
+
+  test "when the push for the ringing call failed, the missed call is pushed" do
+    @tenant.update!(forward_back_number: RING_TO)
+    @tenant.contacts.create!(phone: CALLER_FROM, whitelisted: true)
+    stub_action(CCID, :transfer)
+    stub_request(:post, %r{\Ahttp://ntfy\.test/}).to_return(status: 503)
+
+    assert_no_enqueued_jobs only: NotifyJob do
+      post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
+    end
+    assert_enqueued_jobs 1, only: NotifyJob do
+      2.times { post_event event_envelope("call.hangup") }
+    end
+  end
+
+  test "a caller gone before the push for the ringing call has failed is pushed as missed too" do
+    @tenant.update!(forward_back_number: RING_TO)
+    @tenant.contacts.create!(phone: CALLER_FROM, whitelisted: true)
+    stub_action(CCID, :transfer)
+    stub_request(:post, %r{\Ahttp://ntfy\.test/}).to_return do
+      Call.where(call_control_id: CCID).update_all(flow_state: "done", status: Call.statuses[:unknown])
+      { status: 503 }
+    end
+
+    assert_enqueued_jobs 1, only: NotifyJob do
+      post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
+    end
+    assert_equal "done", Call.find_by!(call_control_id: CCID).flow_state
+  end
+
+  test "a caller gone before Telnyx refused to ring the phone is pushed as missed" do
+    @tenant.update!(forward_back_number: RING_TO)
+    @tenant.contacts.create!(phone: CALLER_FROM, whitelisted: true)
+    stub_request(:post, action_url(CCID, :transfer)).to_return do
+      call = Call.find_by!(call_control_id: CCID)
+      call.update_columns(flow_state: "done", status: "unknown", routing: call.routing_with_ring("no_answer"))
+      { status: 422 }
+    end
+
+    assert_enqueued_jobs 1, only: NotifyJob do
+      post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
+    end
+    assert_equal "voicemail", Call.find_by!(call_control_id: CCID).routing_disposition
+  end
+
+  test "a caller who hangs up before the beep is reported once as a missed call" do
+    %w[voicemail_answering voicemail_prompt_playing].each do |state|
+      call = seed_call(flow_state: state, status: :recording)
+      assert_enqueued_jobs 1, only: NotifyJob do
+        post_event event_envelope("call.playback.ended", { "call_control_id" => CCID, "status" => "call_hangup" })
+        2.times { post_event event_envelope("call.hangup") }
+      end
+      assert_not_requested :post, action_url(CCID, :record_start)
+      assert_equal %w[done unknown], [ call.reload.flow_state, call.status ], state
+      call.destroy!
+    end
+  end
+
+  test "a prompt that cannot be played still leads to the recording" do
+    call = seed_call(flow_state: "voicemail_answering", status: :recording)
+    stub_request(:post, %r{/actions/(speak|playback_start)\z}).to_return(status: 422, body: "{}")
+    record_stub = stub_action(CCID, :record_start)
+
+    post_event answered_payload
+
+    assert_requested record_stub
+    assert_equal "recording", call.reload.flow_state
+  end
+
+  test "an error while preparing the prompt still leads to the recording" do
+    call = seed_call(flow_state: "voicemail_answering", status: :recording)
+    record_stub = stub_action(CCID, :record_start)
+    original = VoiceSelector.method(:for_call!)
+    VoiceSelector.define_singleton_method(:for_call!) { |_call| raise ActiveRecord::StatementTimeout, "database is locked" }
+    begin
+      post_event answered_payload
+    ensure
+      VoiceSelector.define_singleton_method(:for_call!, original)
+    end
+
+    assert_requested record_stub
+    assert_equal "recording", call.reload.flow_state
+  end
+
+  test "a recording that fails ends the call and is reported as a missed call" do
+    { "recording" => :recording, "screening_recording" => :screening }.each do |flow_state, status|
+      call = seed_call(flow_state: flow_state, status: status)
+      WebMock.reset_executed_requests!
+      hangup_stub = stub_action(CCID, :hangup)
+
+      assert_enqueued_jobs 1, only: NotifyJob do
+        2.times { post_event event_envelope("call.recording.error", { "call_control_id" => CCID, "reason" => "Internal server error" }) }
+        post_event event_envelope("call.hangup")
+      end
+
+      assert_requested hangup_stub, times: 1
+      assert_equal %w[done unknown], [ call.reload.flow_state, call.status ]
+      call.destroy!
+    end
+  end
+
+  test "a refused recording ends the call instead of leaving the caller in silence" do
+    call = seed_call(flow_state: "voicemail_prompt_playing", status: :recording)
+    stub_request(:post, action_url(CCID, :record_start)).to_return(status: 422, body: "{}")
+    hangup_stub = stub_action(CCID, :hangup)
+
+    post_event event_envelope("call.playback.ended")
+
+    assert_requested hangup_stub
+    assert_equal "done", call.reload.flow_state
+  end
+
+  # === Call modes ===
+
+  test "quiet mode sends a contact allowed by the address book default to voicemail" do
+    @tenant.update!(forward_back_number: RING_TO)
+    @tenant.update_columns(call_mode: "quiet", call_mode_until: nil)
+    with_railsdav_env do
+      stub_railsdav(CALLER_FROM, username: "default", policy: "allow", name: "Collega", addressbook: "Work",
+                    policy_source: "addressbook")
+      answer_stub = stub_action(CCID, :answer)
+
+      post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
+
+      assert_requested answer_stub
+      assert_equal({ "disposition" => "voicemail", "basis" => "addressbook", "mode" => "quiet" },
+                   Call.find_by!(call_control_id: CCID).routing)
+    end
+  end
+
+  test "open mode rings for a caller nobody knows" do
+    @tenant.update!(forward_back_number: RING_TO)
+    @tenant.update_columns(call_mode: "open", call_mode_until: nil)
+    transfer_stub = stub_action(CCID, :transfer)
+
+    post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
+
+    assert_requested transfer_stub
+    assert_equal({ "disposition" => "ring", "basis" => "mode", "mode" => "open", "ring" => "ringing" },
+                 Call.find_by!(call_control_id: CCID).routing)
+  end
+
+  # === Local copy of the address book's decision ===
+
+  test "the local lists follow the address book for a saved contact" do
+    @tenant.update!(forward_back_number: RING_TO)
+    contact = @tenant.contacts.create!(phone: CALLER_FROM, whitelisted: true)
+    { "block" => [ false, true ], "allow" => [ true, false ], "screen" => [ false, false ] }.each do |policy, lists|
+      ccid = "v3:copy-#{policy}"
+      %i[answer reject transfer].each { |action| stub_action(ccid, action) }
+      with_railsdav_env do
+        stub_railsdav(CALLER_FROM, username: "default", policy: policy, name: "Anna", addressbook: "Family",
+                      policy_source: "contact")
+        post_event initiated_payload(ccid: ccid, history_info: history_info_for(@tenant.mobile_number))
+      end
+      assert_equal lists, [ contact.reload.whitelisted, contact.blacklisted ], policy
+    end
+  end
+
+  test "somebody let through only by the address book's default is a stranger again once deleted from it" do
+    @tenant.update!(forward_back_number: RING_TO)
+    stub_action(CCID, :transfer)
+    reject_stub = stub_action("v3:deleted", :reject)
+    with_railsdav_env do
+      stub_railsdav(CALLER_FROM, username: "default", policy: "allow", name: "Anna", addressbook: "Family",
+                    policy_source: "addressbook")
+      post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
+      assert_equal "transfer_dialing", Call.find_by!(call_control_id: CCID).flow_state
+
+      stub_railsdav_unknown(CALLER_FROM, spam_global: true)
+      post_event initiated_payload(ccid: "v3:deleted", history_info: history_info_for(@tenant.mobile_number))
+    end
+    assert_requested reject_stub
+  end
+
+  test "a block railsdav has not taken yet is not undone by the next call" do
+    reject_stub = stub_action(CCID, :reject)
+    with_railsdav_env do
+      stub_request(:post, "http://railsdav.test:3000/api/contacts/set_policy").to_return(status: 503)
+      result = ContactPolicySetter.call(tenant: @tenant, phone: CALLER_FROM, policy: "block", source: "console")
+      assert result.pending?
+      stub_railsdav(CALLER_FROM, username: "default", policy: "screen", name: "Anna", addressbook: "Family")
+
+      post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
+
+      assert_requested reject_stub
+      assert result.contact.reload.blacklisted
+    end
+  end
+
+  test "a choice railsdav has not taken yet replaces its outdated one, on calls and in the console" do
+    @tenant.update!(call_mode: "open")
+    with_railsdav_env do
+      stub_request(:post, "http://railsdav.test:3000/api/contacts/set_policy").to_return(status: 503)
+      stub_railsdav(CALLER_FROM, username: "default", policy: "allow", policy_source: "contact", name: "Anna",
+                                 addressbook: "Family", spam_global: true)
+      { "voicemail" => "voicemail_answering", "screen" => "answered" }.each do |choice, flow_state|
+        ContactPolicySetter.call(tenant: @tenant, phone: CALLER_FROM, policy: choice, source: "console")
+        stub_action("v3:#{choice}", :answer)
+        post_event initiated_payload(ccid: "v3:#{choice}", history_info: history_info_for(@tenant.mobile_number))
+
+        assert_equal flow_state, Call.find_by!(call_control_id: "v3:#{choice}").flow_state
+        assert_equal choice, CurrentCallPolicy.for(tenant: @tenant, phone: CALLER_FROM).policy
+      end
+    end
+  end
+
+  test "a tenant not linked to railsdav is not served from the default user's address book" do
+    other = tenants(:other)
+    other.update_columns(railsdav_username: nil)
+    with_railsdav_env do
+      stub_lookup(CALLER_FROM, nil, { match: true, name: "Mamma", policy: "allow", contact_id: 1 })
+      answer_stub = stub_action(CCID, :answer)
+
+      post_event initiated_payload(history_info: history_info_for(other.mobile_number))
+
+      assert_requested answer_stub
+      call = other.calls.find_by!(call_control_id: CCID)
+      assert_equal "screening", call.status
+      assert_nil call.contact.name
+      assert_not call.contact.whitelisted
+      assert_nil call.external_lookup_meta
+    end
+  end
+
+  test "a tenant not linked to railsdav is still protected by the global spam list" do
+    other = tenants(:other)
+    other.update_columns(railsdav_username: nil)
+    with_railsdav_env do
+      stub_lookup(CALLER_FROM, nil, { match: true, name: "Mamma", policy: "allow", contact_id: 1,
+                                      spam_global: true, spam_metadata: SPAM_METADATA })
+      reject_stub = stub_action(CCID, :reject)
+
+      post_event initiated_payload(history_info: history_info_for(other.mobile_number))
+
+      assert_requested reject_stub
+      call = other.calls.find_by!(call_control_id: CCID)
+      assert_equal "spam_db_global", call.ai_classification_source
+      assert_nil call.external_name
+    end
+  end
+
+  test "the default tenant uses the default user's address book without a username" do
+    @tenant.update_columns(railsdav_username: nil, forward_back_number: RING_TO)
+    with_railsdav_env do
+      stub_lookup(CALLER_FROM, nil, { match: true, name: "Mamma", policy: "allow", contact_id: 1 })
+      transfer_stub = stub_action(CCID, :transfer)
+
+      post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
+
+      assert_requested transfer_stub
+      assert_equal "Mamma", Call.find_by!(call_control_id: CCID).contact.name
+    end
+  end
+
+  test "an unanswered lookup leaves the local lists alone" do
+    @tenant.update!(forward_back_number: RING_TO)
+    contact = @tenant.contacts.create!(phone: CALLER_FROM, whitelisted: true)
+    transfer_stub = stub_action(CCID, :transfer)
+    with_railsdav_env do
+      stub_request(:get, %r{railsdav\.test:3000/api/contact_lookup}).to_timeout
+      post_event initiated_payload(history_info: history_info_for(@tenant.mobile_number))
+    end
+    assert_requested transfer_stub
+    assert contact.reload.whitelisted
   end
 
   # === P2-5: STIR/SHAKEN attestation capture ===
@@ -1523,8 +2103,9 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
   private
 
   def seed_call(flow_state:, contact: nil, screening_transcript: nil, status: :screening,
-                answered_at: nil, troll_segment_index: 0)
+                answered_at: nil, troll_segment_index: 0, routing: nil)
     @tenant.calls.create!(
+      routing: routing,
       call_sid: CCID, call_control_id: CCID,
       from_number: CALLER_FROM, to_number: TENANT_TO,
       flow_state: flow_state, status: status,
@@ -1535,17 +2116,33 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
     )
   end
 
+  def seed_ringing_call
+    seed_call(flow_state: "transfer_dialing", status: :legit,
+              routing: { "disposition" => "ring", "basis" => "whitelist", "ring" => "ringing" })
+  end
+
+  # An event of the leg the transfer dialled: its own id, our client state.
+  def dialled_leg_event(event_type, call)
+    event_envelope(event_type, {
+      "call_control_id" => "v3:dialled-leg-1",
+      "client_state"    => Base64.strict_encode64("ring:#{call.id}"),
+      "direction"       => "outgoing",
+      "from"            => TENANT_TO,
+      "to"              => RING_TO
+    })
+  end
+
   def post_event(payload)
     post telnyx_voice_url(token: @token), params: payload.to_json,
          headers: { "Content-Type" => "application/json" }
   end
 
-  def initiated_payload(to: TENANT_TO, history_info: nil)
+  def initiated_payload(to: TENANT_TO, history_info: nil, ccid: CCID, from: CALLER_FROM)
     payload = {
-      "call_control_id" => CCID,
+      "call_control_id" => ccid,
       "call_leg_id"     => "leg-1",
       "call_session_id" => "sess-1",
-      "from"            => CALLER_FROM,
+      "from"            => from,
       "to"              => to,
       "direction"       => "incoming",
       "state"           => "parked",
@@ -1559,10 +2156,11 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
     event_envelope("call.answered", { "call_control_id" => CCID, "from" => CALLER_FROM, "to" => TENANT_TO })
   end
 
-  def recording_saved_payload(url:)
+  def recording_saved_payload(url:, format: "wav")
     event_envelope("call.recording.saved", {
       "call_control_id" => CCID,
-      "recording_urls"  => { "wav" => url },
+      "format"          => format,
+      "recording_urls"  => { format => url },
       "duration_seconds" => 15
     })
   end
@@ -1579,16 +2177,25 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
     }
   end
 
-  def history_info_for(mobile)
+  def history_info_for(mobile, cause: 408)
     {
       "name"  => "History-Info",
       "value" => "<sip:#{mobile}@telecomitalia.it;user=phone>;index=1, " \
-                 "<sip:#{TENANT_TO}@telecomitalia.it;user=phone;cause=408>;index=1.1"
+                 "<sip:#{TENANT_TO}@telecomitalia.it;user=phone;cause=#{cause}>;index=1.1"
     }
   end
 
+  def action_url(ccid, action)
+    "https://api.telnyx.com/v2/calls/#{ccid}/actions/#{action}"
+  end
+
+  # Played as a file or spoken, depending on what is rendered on this machine.
+  def stub_prompt
+    stub_request(:post, %r{/actions/(speak|playback_start)\z}).to_return(status: 200, body: "{}")
+  end
+
   def stub_action(ccid, action)
-    stub_request(:post, "https://api.telnyx.com/v2/calls/#{ccid}/actions/#{action}")
+    stub_request(:post, action_url(ccid, action))
       .to_return(status: 200, body: '{"data":{"result":"ok"}}',
                  headers: { "Content-Type" => "application/json" })
   end
@@ -1604,14 +2211,22 @@ class TelnyxControllerTest < ActionDispatch::IntegrationTest
     ENV["RAILSDAV_API_TOKEN"] = prev_token
   end
 
-  def stub_railsdav(phone, username:, policy:, name:, addressbook:, spam_global: false, spam_metadata: nil)
-    body = { match: true, name: name, policy: policy, addressbook: addressbook, contact_id: 1 }
-    if spam_global
-      body[:spam_global]   = true
-      body[:spam_metadata] = spam_metadata || { source: "ntfy_report", report_count: 3, first_reported_at: "2026-04-01T12:00:00Z" }
-    end
+  SPAM_METADATA = { source: "ntfy_report", report_count: 3, first_reported_at: "2026-04-01T12:00:00Z" }.freeze
+
+  def stub_railsdav(phone, username:, policy:, name:, addressbook:, spam_global: false, **extra)
+    body = { match: true, name: name, policy: policy, addressbook: addressbook, contact_id: 1, **extra }
+    body.merge!(spam_global: true, spam_metadata: SPAM_METADATA) if spam_global
+    stub_lookup(phone, username, body)
+  end
+
+  # In no address book.
+  def stub_railsdav_unknown(phone, spam_global:)
+    stub_lookup(phone, "default", { match: false, spam_global: spam_global, spam_metadata: SPAM_METADATA })
+  end
+
+  def stub_lookup(phone, username, body)
     stub_request(:get, "http://railsdav.test:3000/api/contact_lookup")
-      .with(query: { phone: phone, username: username })
+      .with(query: { phone: phone, username: username }.compact)
       .to_return(
         status: 200,
         body: body.to_json,

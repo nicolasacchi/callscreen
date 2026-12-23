@@ -1,0 +1,25 @@
+it:
+  admin:
+    call_modes:
+      title: "Adesso"
+      updated: "Fatto, vale da subito."
+      active: "Attivo adesso"
+      hint: "Chi passa fa squillare il telefono. Se non può squillare o non rispondi, può lasciare un messaggio."
+      now:
+        normal: "%{until} chi non conosci parla con l'assistente e i contatti che fai passare non ricevono domande."
+        open: "%{until} passa anche chi non conosci, senza domande; chi hai bloccato resta bloccato."
+        quiet: "%{until} passano solo i contatti che hai scelto di far passare sempre: gli altri lasciano un messaggio o parlano con l'assistente."
+      until:
+        today: "Fino alle %{time}"
+        tomorrow: "Fino a domani alle %{time}"
+        changed: "Finché non cambi,"
+      modes:
+        normal: "Filtro normale"
+        open: "Aspetto una chiamata"
+        quiet: "Non disturbare"
+      choices:
+        normal: "Usa il filtro normale"
+        "1h": "Per 1 ora"
+        "4h": "Per 4 ore"
+        morning: "Fino a domani mattina (%{time})"
+        always: "Finché non cambio"

@@ -24,7 +24,10 @@ class WhisperClient
           file: audio,
           model: "Systran/faster-whisper-medium",
           language: @language,
-          response_format: "json"
+          response_format: "json",
+          # Skips silence and noise. Without it Whisper can loop on them: a
+          # five-second recording came back as hundreds of "No, no, no".
+          vad_filter: "true"
         },
         headers: { "X-Request-ID" => Current.request_id.to_s },
         # A sidecar that is down should fail in seconds, not hold the only

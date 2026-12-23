@@ -34,6 +34,7 @@
     <dt><%= t("admin.profiles.details.slots") %></dt><dd><%= t("admin.profiles.details.slots_value",
                                                        morning: current_tenant.tod_morning_hour, afternoon: current_tenant.tod_afternoon_hour,
                                                        evening: current_tenant.tod_evening_hour, night: current_tenant.tod_night_hour) %></dd>
+    <dt><%= t("admin.profiles.sections.quiet") %></dt><dd><%= current_tenant.quiet_hours? ? t("admin.profiles.details.quiet_value", from: current_tenant.quiet_from_hour, to: current_tenant.quiet_to_hour) : t("admin.profiles.not_set") %></dd>
   </dl>
 </div>
 

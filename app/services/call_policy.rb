@@ -1,82 +1,102 @@
-# Pure accept/block decision for an inbound call — the priority ladder that was
-# inlined in TelnyxController#handle_initiated (ARCH-3). It reads
-# contact/tenant/external and returns a Decision; it has NO side effects. The
-# controller applies the decision (spam response / forward / answer) and bumps a
-# matched rule's hit_count. Independently unit-testable (call_policy_test.rb).
+# Decides what happens to an inbound call. Pure: it reads its arguments and
+# counts recent calls; the controller applies the decision and bumps a matched
+# rule's hit_count.
 class CallPolicy
   # Per-caller burst window. NB: tenant.max_calls_per_caller_per_day is a
   # historical misnomer — the cap is enforced over this short window, not 24h.
   RATE_LIMIT_WINDOW = 15.minutes
 
-  Decision = Struct.new(:disposition, :reason, :source, :force_silent, :notify, :rule, keyword_init: true) do
-    def spam?   = disposition == :spam
-    def allow?  = disposition == :allow
-    def answer? = disposition == :answer
+  # basis names who decided: "contact", "group", "addressbook", "whitelist",
+  # "rule", "mode" or "default"; nil for spam, which has reason and source.
+  Decision = Struct.new(:disposition, :basis, :reason, :source, :force_silent, :notify, :rule, keyword_init: true) do
+    def spam?      = disposition == :spam
+    def allow?     = disposition == :allow
+    def voicemail? = disposition == :voicemail
+    def answer?    = disposition == :answer
   end
 
-  def self.decide(contact:, tenant:, external:, from:)
-    new(contact: contact, tenant: tenant, external: external, from: from).decide
+  def self.decide(contact:, tenant:, external:, from:, mode: "normal")
+    new(contact: contact, tenant: tenant, external: external, from: from, mode: mode).decide
   end
 
-  def initialize(contact:, tenant:, external:, from:)
+  def initialize(contact:, tenant:, external:, from:, mode:)
     @contact  = contact
     @tenant   = tenant
     @external = external
     @from     = from
+    @mode     = mode
   end
 
   def decide
-    # 0. Per-caller rate limit. Whitelisted + railsdav-allowed callers are
-    # exempt. Always silent regardless of spam_response_mode — engaging a
-    # caller who hammers us would self-DoS our Telnyx bill.
+    block = owner_block
     if rate_limited?
+      # Always silent regardless of spam_response_mode — engaging a caller who
+      # hammers us would self-DoS our Telnyx bill.
+      return block.tap { |decision| decision.force_silent = true } if block
       limit = @tenant.max_calls_per_caller_per_day || 10
       return spam("Rate limited (#{limit} or more calls in 15 min)", "rate_limit", force_silent: true)
     end
 
-    # 1. Railsdav centralized-contacts policy.
-    if @external.matched?
-      case @external.policy
-      when "block" then return spam("Railsdav policy: block (#{@external.addressbook})", "railsdav")
-      when "allow" then return allow
-      end
-    end
-
-    # 2. Local blacklist (operator override) — silent, and no push (the
-    # operator doesn't want a notification every time a blocked number dials).
-    return spam("Contact blacklisted by operator", "blacklist", notify: false) if @contact.blacklisted?
-
-    # 3. Local whitelist (operator override).
-    return allow if @contact.whitelisted?
-
-    # 3.5. Cross-tenant global spam DB, placed AFTER railsdav-allow and local
-    # whitelist so operator-curated allowlists win.
-    return spam(spam_global_reason, "spam_db_global") if @external.spam_global?
-
-    # 4. Per-tenant rules (prefix/regex). action_block is always silent.
-    if (rule = matching_rule)
-      return spam("Tenant rule blocked", "rule", force_silent: true, rule: rule) if rule.action_block?
-      return allow(rule: rule) if rule.action_allow?
-    end
-
-    # 5. Default — answer and screen.
-    Decision.new(disposition: :answer)
+    block || apply_mode(@external.decides? ? address_book_decision : local_decision)
   end
 
   private
+
+  # No push: the owner doesn't want one every time a blocked number dials, and
+  # least of all when it dials often.
+  def owner_block
+    if @external.decides?
+      return unless @external.policy == "block"
+      spam("Railsdav policy: block (#{@external.addressbook})", "railsdav", notify: false)
+    elsif @contact.blacklisted?
+      spam("Contact blacklisted by operator", "blacklist", notify: false)
+    end
+  end
+
+  def address_book_decision
+    basis = @external.policy_source
+    case @external.policy
+    when "allow"     then Decision.new(disposition: :allow, basis: basis)
+    when "voicemail" then Decision.new(disposition: :voicemail, basis: basis)
+    else
+      rule = matching_rule
+      rule&.action_block? ? rule_block(rule) : Decision.new(disposition: :answer, basis: basis)
+    end
+  end
+
+  def local_decision
+    return Decision.new(disposition: :allow, basis: "whitelist") if @contact.whitelisted?
+    return spam(spam_global_reason, "spam_db_global") if @external.spam_global?
+
+    if (rule = matching_rule)
+      return rule_block(rule) if rule.action_block?
+      return Decision.new(disposition: :allow, basis: "rule", rule: rule)
+    end
+
+    Decision.new(disposition: :answer, basis: "default")
+  end
+
+  def apply_mode(decision)
+    if @mode == "quiet" && decision.allow? && decision.basis == "addressbook"
+      Decision.new(disposition: :voicemail, basis: decision.basis)
+    elsif @mode == "open" && decision.answer? && %w[default addressbook].include?(decision.basis)
+      Decision.new(disposition: :allow, basis: "mode")
+    else
+      decision
+    end
+  end
 
   def spam(reason, source, force_silent: false, notify: true, rule: nil)
     Decision.new(disposition: :spam, reason: reason, source: source,
                  force_silent: force_silent, notify: notify, rule: rule)
   end
 
-  def allow(rule: nil)
-    Decision.new(disposition: :allow, rule: rule)
+  def rule_block(rule)
+    spam("Tenant rule blocked", "rule", force_silent: true, rule: rule)
   end
 
   def rate_limited?
-    return false if @contact.whitelisted?
-    return false if @external.matched? && @external.policy == "allow"
+    return false if rate_limit_exempt?
     limit = (@tenant.max_calls_per_caller_per_day || 10).to_i
     return false if limit <= 0
     # Counted by number, not through the contact: a rejected unknown caller has
@@ -85,6 +105,11 @@ class CallPolicy
     # decides before persisting the Call row), so >= is the exact boundary: the
     # (limit+1)-th call inside the window is the first one rejected.
     @tenant.calls.where(from_number: @from, created_at: RATE_LIMIT_WINDOW.ago..).count >= limit
+  end
+
+  def rate_limit_exempt?
+    return %w[allow voicemail].include?(@external.policy) if @external.decides?
+    @contact.whitelisted?
   end
 
   def matching_rule

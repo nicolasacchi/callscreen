@@ -1,14 +1,12 @@
 # Atomic round-robin cursor over a list, backed by an integer column on the
-# record. Shared by Tenant (voice rotation) and Contact (per-contact phrase
-# rotation), and used by PhrasePoolResolver — collapsing the copies of the
-# with_lock { idx = col; pick; update_column } block (CQ-7).
+# record. Used by PhrasePoolResolver on Contact (per-contact phrases) and Tenant
+# (default phrases).
 module RotatingCursor
   extend ActiveSupport::Concern
 
   # Returns list[cursor % size] and advances the cursor column by one, under a
   # row lock so two concurrent webhooks can't pick the same index. Modulo by
-  # (size * 1000) keeps the stored index bounded yet count-like for the profile
-  # "current position" display, regardless of list size.
+  # (size * 1000) keeps the stored index bounded.
   def advance_rotation!(list, column:)
     return nil if list.empty?
     chosen = nil

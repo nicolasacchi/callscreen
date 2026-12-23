@@ -89,6 +89,17 @@
     <small style="display: block; margin-top: 0.25rem; color: var(--text-muted);"><%= t("admin.profiles.form.slots_hint") %></small>
   </div>
 
+  <h3><%= t("admin.profiles.sections.quiet") %></h3>
+  <div class="form-group">
+    <%= f.label :quiet_from_hour, t("admin.profiles.form.quiet_from") %>
+    <%= f.number_field :quiet_from_hour, min: 0, max: 23 %>
+  </div>
+  <div class="form-group">
+    <%= f.label :quiet_to_hour, t("admin.profiles.form.quiet_to") %>
+    <%= f.number_field :quiet_to_hour, min: 0, max: 23, aria: { describedby: "quiet_hours_hint" } %>
+    <small id="quiet_hours_hint" style="display: block; margin-top: 0.25rem; color: var(--text-muted);"><%= t("admin.profiles.form.quiet_hint") %></small>
+  </div>
+
   <h3><%= t("admin.profiles.sections.tuning") %></h3>
   <div class="form-group">
     <%= f.label :spam_sensitivity, t("admin.profiles.form.spam_sensitivity") %>

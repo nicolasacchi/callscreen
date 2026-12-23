@@ -3,25 +3,24 @@ default: &default
     - polling_interval: 30
       batch_size: 500
   workers:
-    # Hosts with slow disks: 1 thread + 30s poll. Worst-case pickup +30s is fine vs
-    # multi-second Whisper+LLM screening; avoids SQLite claim write storms.
+    # One thread each: SQLite has a single writer, and more threads would only
+    # wait for each other. A finished call passes through both default (the
+    # verdict) and notifications (the push) and can wait one full interval in
+    # each, so these two poll often. Nobody waits for a render.
     - queues: "default"
       threads: 1
       processes: 1
-      polling_interval: 30
+      polling_interval: 5
     - queues: "rendering"
       threads: 1
       processes: 1
       polling_interval: 30
-    # ntfy pushes for calls (NotifyJob). Own worker so a long ScreeningJob
-    # (Whisper+LLM, up to ~2 min) holding the single :default thread can't
-    # delay another call's notification. Still 1 thread + 30s poll per 0736bea
-    # — one extra process adds only one claim-poll per 30s, negligible SQLite
-    # write load vs raising :default's thread count.
+    # Own worker, so a long ScreeningJob (Whisper + LLM, up to ~2 min) on the
+    # single default thread cannot delay another call's push.
     - queues: "notifications"
       threads: 1
       processes: 1
-      polling_interval: 30
+      polling_interval: 5
 
 development:
   <<: *default

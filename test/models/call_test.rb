@@ -66,6 +66,38 @@ class CallTest < ActiveSupport::TestCase
     assert_nil call.declared_caller_org
   end
 
+  test "routing and policy accessors read what was stored, and are nil on an older call" do
+    call = screening_call
+    call.update!(
+      routing: { "disposition" => "voicemail", "basis" => "group", "group" => "Famiglia", "ring_skip" => "already_rang" },
+      external_lookup_meta: { "policy" => "allow", "policy_source" => "group", "policy_group" => "Famiglia",
+                              "contact_url" => "https://contacts.example.com/contacts/1" }
+    )
+    call = Call.find(call.id)
+    assert_equal %w[voicemail group already_rang], [ call.routing_disposition, call.routing_basis, call.ring_skip ]
+    assert_nil call.ring_result
+    assert_equal "group", call.external_policy_source
+    assert_equal "Famiglia", call.external_policy_group
+    assert_equal "https://contacts.example.com/contacts/1", call.external_contact_url
+
+    old = Call.new
+    assert_nil old.routing_disposition
+    assert_nil old.routing_basis
+    assert_nil old.ring_skip
+    assert_nil old.ring_result
+    assert_nil old.external_contact_url
+  end
+
+  test "saved_contact? is true only for a match in the operator's own book that somebody saved" do
+    saved = ->(meta) { Call.new(external_lookup_meta: meta).saved_contact? }
+    assert saved.call({ "contact_id" => 1, "via" => "own" })
+    assert saved.call({ "contact_id" => 1 }), "an address book that does not send `via` matches its own book"
+    assert_not saved.call({ "contact_id" => 1, "via" => "own", "origin" => "caller" })
+    assert_not saved.call({ "via" => "family", "name" => "Zia Pina" })
+    assert_not saved.call({ "spam_metadata" => { "report_count" => 3 } })
+    assert_not saved.call(nil)
+  end
+
   test "a blank declared name or organisation reads as nil" do
     call = Call.new(ai_classification: { "caller_name" => "", "caller_org" => nil })
     assert_nil call.declared_caller_name

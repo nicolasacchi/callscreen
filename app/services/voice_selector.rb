@@ -4,7 +4,8 @@
 # fire. Extracted from TelnyxController#pick_voice_for_call! (ARCH-2) to make
 # the selection ladder independently testable.
 #
-# Order: voice rotation list → cloned voice (_t<id>) → tenant default voice.
+# Order: voice rotation list (voices of the caller's language) → cloned voice
+# (_t<id>) → tenant default voice.
 class VoiceSelector
   def self.for_call!(call)
     new(call).pick!
@@ -24,7 +25,7 @@ class VoiceSelector
         # but not someone to hand a sample of the operator's own voice to.
         tenant.greeting_voice
       elsif tenant.voice_rotation_ready?
-        tenant.next_rotated_voice!
+        return tenant.next_rotated_voice!(@call)
       elsif tenant.voice_clone_ready?
         tenant.cloned_voice_dir
       else

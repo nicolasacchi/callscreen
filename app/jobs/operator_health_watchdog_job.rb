@@ -6,6 +6,8 @@
 # (the ENV default, never a tenant url — so it bypasses the per-tenant
 # "disabled" opt-out the e2e tenant uses).
 class OperatorHealthWatchdogJob < ApplicationJob
+  include OperatorAlert
+
   queue_as :default
 
   WINDOW = 1.hour
@@ -24,6 +26,23 @@ class OperatorHealthWatchdogJob < ApplicationJob
   # above any legitimate scheduling delay.
   STALE_DISPATCH_AFTER = 10.minutes
 
+  # Problems that last for days until somebody acts: reported once, then again
+  # only after this long, not in every hourly run.
+  REMIND_AFTER = { classifier: 1.day, canary: 1.day, credit: 7.days }.freeze
+
+  # This many screened calls in a row without a verdict is an outage.
+  CLASSIFIER_FAILURES = 3
+  CLASSIFIER_WINDOW = 7.days
+
+  MIN_CREDIT_USD = 0.50
+
+  # Settings, not Rails.cache: the cache is lost with every new container.
+  def self.reported_key(problem) = "watchdog_reported_#{problem}"
+
+  def self.mark_reported(problem)
+    Setting.set(reported_key(problem), Time.current.iso8601)
+  end
+
   def perform(window: WINDOW)
     # Drop backlog-drain executions: the freshly-scheduled run reports the real
     # current state, so skipping the stale pile loses no signal — it only spares
@@ -39,9 +58,11 @@ class OperatorHealthWatchdogJob < ApplicationJob
     stale_ready   = solid_queue_stale_ready_count
     failed_calls  = Call.where(status: :failed).where(updated_at: since..).count
     # A phrase that already had audio stays "rendered" when rendering it again
-    # fails; only last_render_error tells.
-    failed_renders = Phrase.where(render_status: "failed").or(Phrase.where.not(last_render_error: nil))
-                           .where(updated_at: since..).count
+    # fails; only last_render_error tells. It also holds the note about a
+    # greeting worth another listen, which did render.
+    failed_again   = Phrase.where.not(last_render_error: nil)
+                           .where.not("last_render_error LIKE ?", "#{GreetingWarning::PREFIX}%")
+    failed_renders = Phrase.where(render_status: "failed").or(failed_again).where(updated_at: since..).count
     stuck_calls   = Call.where(flow_state: SweepStuckCallsJob::SWEEPABLE_STATES, hung_up_at: nil)
                         .where(created_at: ..SweepStuckCallsJob::STUCK_AFTER.ago).count
     # railsdav lookups degrade silently to MISS on any error, so an outage
@@ -49,31 +70,70 @@ class OperatorHealthWatchdogJob < ApplicationJob
     # A reachability probe makes it a monitored dependency.
     railsdav_down = railsdav_configured? && !railsdav_reachable?
 
-    # railsdav_down contributes no count, so fold it into the total or the
-    # zero-guard below would suppress a reachability-only alert.
-    total = dead_set + stale_ready + failed_calls + failed_renders + stuck_calls + (railsdav_down ? 1 : 0)
-    return if total.zero?
+    in_operator_language do
+      lasting = lasting_problems
 
-    lines = []
-    lines << "Railsdav non raggiungibile"                           if railsdav_down
-    lines << "Job falliti (#{human_window}): #{dead_set}"           if dead_set.positive?
-    lines << "Job in coda senza worker (>15 min): #{stale_ready}"   if stale_ready.positive?
-    lines << "Chiamate fallite (#{human_window}): #{failed_calls}"   if failed_calls.positive?
-    lines << "Render falliti (#{human_window}): #{failed_renders}"   if failed_renders.positive?
-    lines << "Chiamate bloccate: #{stuck_calls}"        if stuck_calls.positive?
+      # railsdav_down and the lasting problems contribute no count, so fold them
+      # into the total or the zero-guard below would suppress their alert.
+      total = dead_set + stale_ready + failed_calls + failed_renders + stuck_calls +
+              (railsdav_down ? 1 : 0) + lasting.size
+      next if total.zero?
 
-    Rails.logger.warn("OperatorHealthWatchdogJob: #{lines.join('; ')}")
-    NtfyNotifier.notify(
-      title: "⚠️ Callscreen: #{total} problemi rilevati",
-      message: lines.join("\n"),
-      priority: "high",
-      tags: [ "warning" ]
-      # No url:/tenant_priority: → NtfyNotifier falls back to ENV["NTFY_URL"],
-      # the operator's own endpoint.
-    )
+      lines = []
+      lines << text(:railsdav_down)                          if railsdav_down
+      lines << text(:dead_jobs, count: dead_set)             if dead_set.positive?
+      lines << text(:stale_jobs, count: stale_ready)         if stale_ready.positive?
+      lines << text(:failed_calls, count: failed_calls)      if failed_calls.positive?
+      lines << text(:failed_renders, count: failed_renders)  if failed_renders.positive?
+      lines << text(:stuck_calls, count: stuck_calls)        if stuck_calls.positive?
+      lines.concat(lasting.values)
+
+      Rails.logger.warn("OperatorHealthWatchdogJob: #{lines.join('; ')}")
+      delivered = alert_operator(title: text(:title, count: total), message: lines.join("\n"))
+      lasting.each_key { |problem| self.class.mark_reported(problem) } if delivered
+    end
   end
 
   private
+
+  def text(key, **)
+    I18n.t("operator.health.#{key}", **)
+  end
+
+  # Lines for the problems whose reminder is due, by REMIND_AFTER key.
+  def lasting_problems
+    lines = {}
+    { classifier: classifier_failure, canary: ClassifierCanaryJob.last_failure }.each do |problem, reason|
+      if reason.nil?
+        # Over: the next outage is reported at once.
+        Setting.where(key: self.class.reported_key(problem)).delete_all
+      elsif reminder_due?(problem)
+        lines[problem] = text(problem, reason: reason, count: CLASSIFIER_FAILURES)
+      end
+    end
+
+    if reminder_due?(:credit)
+      credit = OpenRouterCredit.remaining
+      if credit && credit < MIN_CREDIT_USD
+        lines[:credit] = text(:credit, amount: ActiveSupport::NumberHelper.number_to_currency(credit, unit: "$", precision: 2))
+      end
+    end
+    lines
+  end
+
+  def reminder_due?(problem)
+    reported_at = Setting.get(self.class.reported_key(problem))
+    reported_at.nil? || Time.zone.iso8601(reported_at) <= REMIND_AFTER.fetch(problem).ago
+  end
+
+  # Why the latest screened calls got no verdict, or nil when one of them did.
+  def classifier_failure
+    latest = Call.where(ai_classification_source: "llm", created_at: CLASSIFIER_WINDOW.ago..)
+                 .where.not(ai_classification: nil)
+                 .recent.limit(CLASSIFIER_FAILURES).pluck(:ai_classification)
+    return if latest.size < CLASSIFIER_FAILURES || !latest.all? { |verdict| verdict["error"] }
+    latest.first["reason"]
+  end
 
   # True when this execution was enqueued long enough ago to be a drain of a
   # stalled queue rather than its scheduled hourly run. Fail open (treat as a
@@ -86,10 +146,6 @@ class OperatorHealthWatchdogJob < ApplicationJob
   rescue StandardError => e
     Rails.logger.warn("OperatorHealthWatchdogJob: dispatch-staleness check failed: #{e.class}: #{e.message}")
     false
-  end
-
-  def human_window
-    "ultima ora"
   end
 
   # Count only failures within the trailing window — consistent with the other

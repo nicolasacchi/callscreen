@@ -1,7 +1,7 @@
 # Reports a finished, non-spam call to railsdav (POST /api/call_events) off the
-# webhook path, so railsdav can auto-capture the unknown caller or copy a
-# family member's contact. Best-effort and unaudited (one per call would flood
-# AuditLog); railsdav dedupes repeats on the call id.
+# webhook path, so railsdav can list it on a saved contact, auto-capture the
+# unknown caller or copy a family member's contact. Best-effort and unaudited
+# (one per call would flood AuditLog); railsdav dedupes repeats on the call id.
 class RailsdavCallEventJob < ApplicationJob
   class DeliveryError < StandardError; end
 
@@ -56,10 +56,18 @@ class RailsdavCallEventJob < ApplicationJob
       summary:             call.ai_summary,
       caller_name:         call.ai_classification&.dig("caller_name"),
       caller_organization: call.ai_classification&.dig("caller_org"),
-      occurred_at:         call.created_at.iso8601
+      occurred_at:         call.created_at.iso8601,
+      call_url:            call_url(call)
     )
     return if result[:ok]
     raise DeliveryError, "railsdav call event failed for call #{call_id}: #{result[:error]}" if result[:retryable]
     Rails.logger.warn("RailsdavCallEventJob: call event rejected for call #{call_id}: #{result[:error]}")
+  end
+
+  private
+
+  def call_url(call)
+    base = ENV["APP_DOMAIN"].presence
+    "#{base.chomp("/")}/admin/calls/#{call.id}" if base
   end
 end

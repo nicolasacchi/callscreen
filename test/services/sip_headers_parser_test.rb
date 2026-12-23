@@ -4,7 +4,7 @@ class SipHeadersParserTest < ActiveSupport::TestCase
   SAMPLE_HISTORY_INFO_HEADER = {
     "name"  => "History-Info",
     "value" => "<sip:+393990000001@telecomitalia.it;user=phone?Privacy=none>;index=1, " \
-               "<sip:+390000000001@telecomitalia.it;user=phone;cause=408>;index=1.1"
+               "<sip:+390999000001@telecomitalia.it;user=phone;cause=408>;index=1.1"
   }.freeze
 
   test "extracts the originally-called number from the sample History-Info header" do
@@ -15,6 +15,14 @@ class SipHeadersParserTest < ActiveSupport::TestCase
   test "extracts the redirect cause from the LAST entry" do
     assert_equal 408,
       SipHeadersParser.redirect_cause([ SAMPLE_HISTORY_INFO_HEADER ])
+  end
+
+  test "a diversion without a cause has none" do
+    header = { "name" => "History-Info",
+               "value" => "<sip:+393990000001@a;user=phone>;index=1, <sip:+390999000001@a;user=phone>;index=1.1" }
+
+    assert_equal "+393990000001", SipHeadersParser.original_called_number([ header ])
+    assert_nil SipHeadersParser.redirect_cause([ header ])
   end
 
   test "forwarded? is true when the chain has more than one URI" do

@@ -1,7 +1,13 @@
 require "test_helper"
+require_relative "../support/ntfy_push_helper"
 
 class NotifyJobTest < ActiveJob::TestCase
+  include NtfyPushHelper
+
+  SAVED = { "contact_id" => 7, "via" => "own", "policy" => "allow", "name" => "Mario Rossi" }.freeze
+
   setup do
+    tenants(:default).update!(admin_locale: "it")
     @ntfy_url = ENV["NTFY_URL"]
     stub_request(:post, @ntfy_url).to_return(status: 200, body: "")
   end
@@ -28,7 +34,7 @@ class NotifyJobTest < ActiveJob::TestCase
                  ai_classification: { "classification" => "spam", "confidence" => 0.9, "reason" => "x" })
     NotifyJob.new.perform(call.id)
     assert_requested :post, @ntfy_url do |req|
-      req.body.to_s.include?("Confidenza: 90%")
+      req.body.to_s.include?("Affidabilità: 90%")
     end
   end
 
@@ -104,7 +110,7 @@ class NotifyJobTest < ActiveJob::TestCase
     assert_requested :post, @ntfy_url, times: 1 do |req|
       req.headers["Title"].to_s.include?("persa") &&
         req.headers["Priority"].to_s == "low" &&
-        req.body.to_s.include?("riagganciato durante lo screening") &&
+        req.body.to_s.include?("Ha riagganciato prima di dire chi è.") &&
         req.body.to_s.include?("Da: #{call.from_number}")
     end
   end
@@ -144,7 +150,7 @@ class NotifyJobTest < ActiveJob::TestCase
       req.headers["Title"].to_s.start_with?("⚠️ Incerto:") &&
         req.headers["Priority"].to_s == "default" &&
         req.headers["Tags"].to_s.include?("question") &&
-        req.body.to_s.include?("possibile spam")
+        req.body.to_s.include?("potrebbe essere spam")
     end
   end
 
@@ -172,9 +178,9 @@ class NotifyJobTest < ActiveJob::TestCase
 
     assert_requested :post, @ntfy_url, times: 1 do |req|
       lines = body_lines(req)
-      lines[0] == "Da: #{call.from_number}" &&
-        lines[1] == "Possibile identità (non verificata): Idraulica Rossi Srl" &&
-        lines[2] == "Si presenta come: Mario Rossi — Idraulica Rossi"
+      lines.first(4) == [ "Da: #{call.from_number}", "Cellulare",
+                          "Possibile identità (non verificata): Idraulica Rossi Srl",
+                          "Si presenta come: Mario Rossi — Idraulica Rossi" ]
     end
   end
 
@@ -190,8 +196,7 @@ class NotifyJobTest < ActiveJob::TestCase
 
     assert_requested :post, @ntfy_url, times: 1 do |req|
       lines = body_lines(req)
-      lines[0] == "Da: #{call.from_number}" &&
-        lines[1] == "In rubrica di un familiare (anna)" &&
+      lines.first(3) == [ "Da: #{call.from_number}", "Cellulare", "In rubrica di un familiare (anna)" ] &&
         lines.none? { |l| l.start_with?("Possibile identità") } &&
         lines.none? { |l| l.start_with?("Si presenta come") } # a verified contact name is already in the title
     end
@@ -207,9 +212,9 @@ class NotifyJobTest < ActiveJob::TestCase
 
     assert_requested :post, @ntfy_url, times: 1 do |req|
       lines = body_lines(req)
-      lines.include?("Classificazione AI non disponibile.") &&
+      lines.include?("Classificazione non disponibile.") &&
         lines.include?("Motivo: LLM timeout") &&
-        lines.none? { |l| l.match?(/possibile spam|Confidenza/) }
+        lines.none? { |l| l.match?(/potrebbe essere spam|Affidabilità/) }
     end
   end
 
@@ -252,7 +257,7 @@ class NotifyJobTest < ActiveJob::TestCase
                                  recording_url: "https://api.telnyx.com/v2/recordings/x/download.wav")
     NotifyJob.new.perform(silent.id)
     assert_requested :post, @ntfy_url, times: 1 do |req|
-      body_lines(req) == [ "Da: #{silent.from_number}",
+      body_lines(req) == [ "Da: #{silent.from_number}", "Cellulare",
                            "Possibile identità (non verificata): Idraulica Rossi Srl",
                            "Il chiamante non ha detto nulla." ]
     end
@@ -262,9 +267,9 @@ class NotifyJobTest < ActiveJob::TestCase
                                     external_lookup_meta: { "policy" => "screen", "via" => "family", "family_member" => "anna" })
     NotifyJob.new.perform(abandoned.id)
     assert_requested :post, @ntfy_url, times: 1 do |req|
-      body_lines(req) == [ "Da: #{abandoned.from_number}",
+      body_lines(req) == [ "Da: #{abandoned.from_number}", "Cellulare",
                            "In rubrica di un familiare (anna)",
-                           "Ha riagganciato durante lo screening (nessun messaggio)." ]
+                           "Ha riagganciato prima di dire chi è." ]
     end
   end
 
@@ -280,7 +285,7 @@ class NotifyJobTest < ActiveJob::TestCase
     assert_requested :post, @ntfy_url, times: 1 do |req|
       lines = body_lines(req)
       lines[0] == "Da: #{call.from_number}" &&
-        lines.none? { |l| l.match?(/Possibile identità|familiare|Si presenta come/) }
+        lines.none? { |l| l.match?(/Possibile identità|familiare|Si presenta come|Cellulare/) }
     end
   end
 
@@ -344,17 +349,128 @@ class NotifyJobTest < ActiveJob::TestCase
     NotifyJob.new.perform(call.id)
 
     assert_requested :post, @ntfy_url, times: 1 do |req|
-      req.body.to_s.include?("DB spam globale") && req.body.to_s.include?("14 segnalazioni")
+      req.body.to_s.include?("lista spam condivisa") && req.body.to_s.include?("14 segnalazioni")
     end
+  end
+
+  # === Saved contacts, open mode, unanswered rings ===
+
+  test "a saved contact who hung up without a message is a missed call, not a low-priority stranger" do
+    push = notify(contact: contacts(:regular), status: :unknown, external_lookup_meta: SAVED,
+                  routing: { "disposition" => "voicemail", "basis" => "contact" })
+
+    assert_equal "📞 Chiamata persa: Mario Rossi", push_title(push)
+    assert_equal "default", push.headers["Priority"]
+    assert_equal [ "Da: +393332222222", "Non ha lasciato un messaggio." ], push_lines(push)
+    assert_equal [ "Richiama", "WhatsApp", "Filtra" ], button_labels(push)
+  end
+
+  test "a ring nobody answered is reported as such" do
+    push = notify(contact: contacts(:regular), status: :unknown, external_lookup_meta: SAVED,
+                  routing: { "disposition" => "ring", "basis" => "contact", "ring" => "no_answer" })
+
+    assert_equal [ "Da: +393332222222", "Il telefono ha squillato, ma non ha risposto nessuno.",
+                   "Non ha lasciato un messaggio." ], push_lines(push)
+  end
+
+  test "a phone that never rang is not reported as unanswered" do
+    push = notify(contact: contacts(:regular), status: :unknown, external_lookup_meta: SAVED,
+                  routing: { "disposition" => "ring", "basis" => "contact", "ring_skip" => "already_rang" })
+
+    assert_equal [ "Da: +393332222222", "Non ha lasciato un messaggio." ], push_lines(push)
+  end
+
+  test "a stranger let through by the open mode who was missed gets default priority and the reason" do
+    push = notify(from_number: "+390212345678", status: :unknown,
+                  routing: { "disposition" => "ring", "basis" => "mode", "mode" => "open", "ring" => "no_answer" })
+
+    assert_equal "📞 Chiamata persa: +390212345678", push_title(push)
+    assert_equal "default", push.headers["Priority"]
+    assert_equal [ "Da: +390212345678", "Fisso · Milano",
+                   "Non è tra i tuoi contatti: è passato perché aspettavi una chiamata.",
+                   "Il telefono ha squillato, ma non ha risposto nessuno.",
+                   "Non ha lasciato un messaggio." ], push_lines(push)
+    assert_equal [ "Richiama", "Fallo passare", "Spam" ], button_labels(push)
+  end
+
+  test "a saved contact's message never carries a verdict, whatever the AI thought" do
+    verdict = { "classification" => "spam", "confidence" => 0.4, "reason" => "tono commerciale", "summary" => "Chiede di richiamare." }
+    %i[legit uncertain spam].each do |status|
+      push = notify(contact: contacts(:regular), status: status, external_lookup_meta: SAVED, ai_classification: verdict,
+                    screening_transcript: "Richiamami", routing: { "disposition" => "screen", "basis" => "addressbook" })
+
+      assert_equal [ "Da: +393332222222", "Chiede di richiamare.", "«Richiamami»" ], push_lines(push), status
+      assert_equal "📨 Mario Rossi ha lasciato un messaggio", push_title(push) unless status == :spam
+    end
+  end
+
+  test "a saved contact who was missed in open mode is not called a stranger" do
+    push = notify(contact: contacts(:regular), status: :unknown, external_lookup_meta: SAVED.merge("policy" => "screen"),
+                  routing: { "disposition" => "ring", "basis" => "mode", "mode" => "open", "ring" => "no_answer" })
+
+    assert_equal [ "Da: +393332222222", "Il telefono ha squillato, ma non ha risposto nessuno.",
+                   "Non ha lasciato un messaggio." ], push_lines(push)
+  end
+
+  test "the spam push says when the number has just been blocked automatically" do
+    contact = contacts(:unknown)
+    contact.update!(blacklisted: true)
+    AuditLog.record(action: "auto_blacklist", subject: contact, tenant: contact.tenant, spam_count: 3)
+    line = "🚫 Troppe chiamate di spam: ho bloccato questo numero. Se è un errore, tocca «Non è spam»."
+
+    earlier = notify(contact: contact, status: :spam, created_at: 1.minute.ago)
+    assert_includes push_lines(earlier), line
+    assert_equal [ "Non è spam", "Segnala a tutti" ], button_labels(earlier)
+
+    refute_includes push_lines(notify(contact: contact, status: :spam, created_at: 1.minute.from_now)), line
+  end
+
+  test "a contact known only to the local copy is treated as known" do
+    push = notify(contact: contacts(:vip), status: :unknown, routing: { "disposition" => "ring", "basis" => "whitelist", "ring" => "no_answer" })
+
+    assert_equal "📞 Chiamata persa: Doctor", push_title(push)
+    assert_equal [ "Richiama", "WhatsApp", "Filtra" ], button_labels(push)
+  end
+
+  test "a withheld number is named as such" do
+    push = notify(from_number: "anonymous", status: :unknown, routing: { "disposition" => "screen" })
+
+    assert_equal "📞 Chiamata persa: Numero nascosto", push_title(push)
+    assert_equal "Da: Numero nascosto", push_lines(push).first
+    assert_equal [ "Spam" ], button_labels(push)
+  end
+
+  test "a long name with separators, quotes, emoji and line breaks keeps the title whole" do
+    contacts(:regular).update!(name: "Rossi, \"Mario\"; 🎉\r\nX-Evil: 1 #{"a" * 200}")
+    push = notify(contact: contacts(:regular), status: :legit, external_lookup_meta: SAVED, screening_transcript: "Ciao")
+
+    assert_match(/\A📨 Rossi, "Mario"; 🎉 X-Evil: 1 a+ ha lasciato un messaggio\z/, push_title(push))
+    refute push.headers.key?("X-Evil")
+    assert_equal 3, push_buttons(push).size
+  end
+
+  test "the push is written in the owner's language" do
+    tenants(:default).update!(admin_locale: "en")
+    push = notify(contact: contacts(:regular), status: :unknown, external_lookup_meta: SAVED,
+                  routing: { "disposition" => "ring", "ring" => "no_answer" })
+
+    assert_equal "📞 Missed call: Mario Rossi", push_title(push)
+    assert_equal [ "From: +393332222222", "The phone rang, but nobody answered.", "They left no message." ], push_lines(push)
+    assert_equal [ "Call back", "WhatsApp", "Screen" ], button_labels(push)
   end
 
   private
 
-  # The pushed body as the operator's phone would break it into lines (any
-  # Unicode line break counts, not just "\n").
-  def body_lines(req)
-    req.body.to_s.dup.force_encoding("UTF-8").split(/\R/)
+  # Creates a finished call, runs the job and returns the push it sent.
+  def notify(**attrs)
+    pushes = capture_pushes
+    call = tenants(:default).calls.create!({ call_sid: "notify-#{SecureRandom.hex(4)}", flow_state: "done",
+                                             from_number: attrs[:contact]&.phone }.merge(attrs))
+    NotifyJob.new.perform(call.id)
+    pushes.sole
   end
+
+  alias_method :body_lines, :push_lines
 
   # A call from a number whose local contact has no (verified) name.
   def unnamed_caller_call(**attrs)

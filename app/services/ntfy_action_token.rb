@@ -1,7 +1,7 @@
 # Signs short-lived tokens that authorize a one-shot mutation triggered
-# from an ntfy notification button (Whitelist / Mark spam / Report spam
-# globally). The token binds the call_id and action together; tampering with either
-# part of the URL breaks the signature.
+# from an ntfy notification button (`policy_<value>`, `not_spam`, `mark_spam`,
+# `report_spam_globally`). The token binds the call_id and action together;
+# tampering with either part of the URL breaks the signature.
 class NtfyActionToken
   PURPOSE    = "ntfy_action".freeze
   # A leaked/forwarded notification URL stays actionable until expiry; 48h is a

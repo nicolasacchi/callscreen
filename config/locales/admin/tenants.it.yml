@@ -48,7 +48,8 @@ it:
         new_password: "Nuova password (lascia vuoto per non cambiarla)"
         initial_password: "Password iniziale"
         mobile: "Cellulare (da cui arriva la deviazione, E.164)"
-        forward_back: "Numero di trasferimento (E.164)"
+        forward_back: "Numero di trasferimento o indirizzo SIP"
+        forward_back_hint: "Un numero con prefisso internazionale, oppure un indirizzo SIP (es. sip:nome@sip.telnyx.com). Se è vuoto si usa il cellulare."
         dedicated: "Numero Telnyx dedicato (percorso B1, facoltativo)"
         dedicated_hint_html: >-
           Lascia vuoto per il percorso B2 predefinito (numero condiviso + instradamento con History-Info).

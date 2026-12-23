@@ -46,7 +46,11 @@
         <td>
           <% badge = { "rendered" => "legit", "failed" => "failed" }.fetch(phrase.render_status, "uncertain") %>
           <span class="badge badge-<%= badge %>"><%= t("admin.phrases.render_status_values.#{phrase.render_status}") %></span>
-          <% if phrase.last_render_error.present? %>
+          <% if GreetingWarning.warning?(phrase.last_render_error) %>
+            <% if doubtful_audio(phrase).any? %>
+              <small style="display: block; white-space: normal;"><%= link_to "⚠ #{t("admin.phrases.voice_warning")}", admin_phrase_path(phrase), style: "color: var(--warning);" %></small>
+            <% end %>
+          <% elsif phrase.last_render_error.present? %>
             <small style="display: block; color: var(--danger); white-space: normal;">⚠ <%= truncate(phrase.last_render_error, length: 80) %></small>
           <% end %>
         </td>

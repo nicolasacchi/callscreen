@@ -38,6 +38,19 @@
   </dl>
 </div>
 
+<% explanation = routing_explanation(@call) %>
+<% if explanation.any? %>
+  <div class="card">
+    <h3><%= t("admin.calling.routing.title") %></h3>
+    <p><%= explanation.join(" ") %></p>
+  </div>
+<% end %>
+
+<%# Blocking from here also marks the call as spam, and with auto-report on
+    publishes the number to every tenant's spam list. %>
+<% confirm_block = t(@call.tenant.auto_report_spam_globally? ? "admin.calls.show.block_and_report_confirm" : "admin.calls.show.block_confirm", number: @call.from_number) %>
+<%= render "admin/shared/call_policy", current: @call_policy, url: call_policy_admin_call_path(@call), confirm_block: confirm_block %>
+
 <% if @call.screening_transcript.present? %>
   <div class="card">
     <h3><%= t("admin.calls.show.screening_transcript") %></h3>
@@ -99,7 +112,7 @@
       <% if @call.external_policy.present? %>
         <dt><%= t("admin.calls.show.central_policy") %></dt>
         <dd>
-          <code><%= @call.external_policy %></code>
+          <%= call_policy_label(@call.external_policy) %>
           <% if @call.external_addressbook.present? %>
             <small style="color: var(--text-muted);">(<%= @call.external_addressbook %>)</small>
           <% end %>
@@ -180,21 +193,6 @@
   <% end %>
   <% unless @call.legit? %>
     <%= button_to t("admin.calls.show.mark_legit"), mark_legit_admin_call_path(@call), class: "btn btn-sm" %>
-  <% end %>
-  <% if !@call.listable_number? %>
-    <span class="badge badge-unknown" title="<%= t("admin.calls.show.unlistable_hint") %>"><%= t("admin.calls.show.unlistable") %></span>
-  <% elsif @call.contact&.whitelisted? %>
-    <span class="badge badge-legit">✓ <%= t("admin.calls.show.already_trusted") %></span>
-  <% else %>
-    <%= button_to t("admin.calls.show.whitelist"), whitelist_number_admin_call_path(@call),
-                  class: "btn btn-sm",
-                  data: { turbo_confirm: t("admin.calls.show.whitelist_confirm", number: @call.from_number) } %>
-  <% end %>
-  <% if !@call.listable_number? %>
-  <% elsif @call.contact&.blacklisted? %>
-    <span class="badge badge-spam">⚑ <%= t("admin.calls.show.already_blocked") %></span>
-  <% else %>
-    <%= button_to t("admin.calls.show.block"), block_number_admin_call_path(@call), class: "btn btn-danger btn-sm", data: { turbo_confirm: t("admin.calls.show.block_confirm", number: @call.from_number) } %>
   <% end %>
   <%= link_to t("admin.actions.back"), admin_calls_path, class: "btn btn-sm" %>
 </div>

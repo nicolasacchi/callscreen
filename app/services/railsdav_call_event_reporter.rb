@@ -1,7 +1,7 @@
 class RailsdavCallEventReporter
   # Tells railsdav that a call finished (POST /api/call_events), so it can
   # auto-capture an unknown caller or copy a family member's contact. Same auth
-  # as RailsdavAllowReporter. Best-effort: never raises; {ok:false} carries
+  # as RailsdavPolicyClient. Best-effort: never raises; {ok:false} carries
   # `retryable: true` when the failure is transient (5xx / 429 / transport), so
   # RailsdavCallEventJob knows whether a retry can help.
 
@@ -15,13 +15,13 @@ class RailsdavCallEventReporter
   ].freeze
 
   def self.report(phone:, status:, username: nil, call_id: nil, summary: nil,
-                  caller_name: nil, caller_organization: nil, occurred_at: nil)
+                  caller_name: nil, caller_organization: nil, occurred_at: nil, call_url: nil)
     new(phone: phone, status: status, username: username, call_id: call_id, summary: summary,
         caller_name: caller_name, caller_organization: caller_organization,
-        occurred_at: occurred_at).report
+        occurred_at: occurred_at, call_url: call_url).report
   end
 
-  def initialize(phone:, status:, username:, call_id:, summary:, caller_name:, caller_organization:, occurred_at:)
+  def initialize(phone:, status:, username:, call_id:, summary:, caller_name:, caller_organization:, occurred_at:, call_url:)
     @phone               = phone.to_s
     @status              = status.to_s
     @username            = username.to_s
@@ -30,6 +30,7 @@ class RailsdavCallEventReporter
     @caller_name         = clean(caller_name, NAME_MAX)
     @caller_organization = clean(caller_organization, NAME_MAX)
     @occurred_at         = occurred_at.respond_to?(:iso8601) ? occurred_at.iso8601 : occurred_at.to_s
+    @call_url            = call_url
   end
 
   def report
@@ -48,6 +49,7 @@ class RailsdavCallEventReporter
     body[:caller_name]         = @caller_name         if @caller_name
     body[:caller_organization] = @caller_organization if @caller_organization
     body[:occurred_at]         = @occurred_at         if @occurred_at.present?
+    body[:call_url]            = @call_url            if @call_url.present?
 
     response = HTTParty.post(
       "#{base}/api/call_events",

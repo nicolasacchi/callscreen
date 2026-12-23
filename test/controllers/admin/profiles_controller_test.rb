@@ -39,6 +39,28 @@ module Admin
       assert_select "select#tenant_time_zone option[selected]", count: 1
     end
 
+    test "quiet hours and a SIP address can be set and are shown on the profile" do
+      patch admin_profile_url, params: {
+        tenant: { quiet_from_hour: "22", quiet_to_hour: "7", forward_back_number: "sip:name@sip.example.com" }
+      }
+      assert_redirected_to admin_profile_path
+      follow_redirect!
+      assert_select "dd", "from 22:00 to 7:00"
+      assert_select "dd", "sip:name@sip.example.com"
+      assert_select "a[href^='tel:sip']", count: 0
+
+      patch admin_profile_url, params: { tenant: { quiet_from_hour: "", quiet_to_hour: "" } }
+      assert_equal [ nil, nil ], @tenant.reload.values_at(:quiet_from_hour, :quiet_to_hour)
+    end
+
+    test "quiet hours with only one end are explained in the console's language" do
+      @tenant.update!(admin_locale: "it")
+      patch admin_profile_url, params: { tenant: { quiet_from_hour: "22", quiet_to_hour: "" } }
+      assert_equal "Per «Quando non disturbare» indica sia l'inizio sia la fine, oppure lascia vuoti entrambi", error_text
+      assert_select "input[name='tenant[quiet_from_hour]'][value='22']"
+      assert_nil @tenant.reload.quiet_from_hour
+    end
+
     test "update mutates the current tenant" do
       patch admin_profile_url, params: {
         tenant: {

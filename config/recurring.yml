@@ -52,3 +52,16 @@ production:
     class: OperatorHealthWatchdogJob
     queue: default
     schedule: every hour at minute 7
+
+  # Asks the classifier about two invented callers, so a withdrawn model is
+  # noticed the same day.
+  classifier_canary:
+    class: ClassifierCanaryJob
+    queue: rendering
+    schedule: "20 9 * * * Europe/Rome"
+
+  # Summary of the week, one OwnerDigestJob per owner.
+  weekly_digest:
+    class: WeeklyDigestJob
+    queue: notifications
+    schedule: "30 18 * * 0 Europe/Rome"
