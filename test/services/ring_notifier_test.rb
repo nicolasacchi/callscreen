@@ -20,7 +20,6 @@ class RingNotifierTest < ActiveSupport::TestCase
     assert_equal "📲 Mario Rossi ti sta chiamando", push_title(push)
     assert_equal [ "Da: +393332222222" ], push_lines(push)
     assert_equal "high", push.headers["Priority"]
-    assert_equal "telephone_receiver", push.headers["Tags"]
     assert_equal "#{ENV["APP_DOMAIN"]}/admin/calls/#{call.id}", push.headers["Click"]
     assert_empty push_buttons(push)
     assert_nil call.reload.notified_at, "the push about the outcome must still go out"

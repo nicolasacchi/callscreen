@@ -198,6 +198,41 @@ class NtfyActionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "ntfy", AuditLog.recent.first.metadata["source"]
   end
 
+  test "handled settles the call, and a second tap is a success too" do
+    leave_message
+    2.times do
+      post ntfy_handled_call_url(@call.id, t: NtfyActionToken.encode(call_id: @call.id, action: "handled"))
+      assert_response :ok
+    end
+    refute @call.reload.to_follow_up?
+    assert_equal "ntfy", AuditLog.where(action: "handle_call", subject_id: @call.id).first.metadata["source"]
+  end
+
+  test "mark_spam settles the caller's messages even when the call was already stored as spam" do
+    message = @tenant.calls.create!(call_sid: "ntfy-message", from_number: @call.from_number, status: :completed,
+                                    recording_url: "https://example.com/1.wav")
+    @call.update!(ai_classification_source: "rate_limit")
+    post ntfy_spam_call_url(@call.id, t: NtfyActionToken.encode(call_id: @call.id, action: "mark_spam"))
+    assert_response :ok
+    refute message.to_follow_up?
+  end
+
+  test "handled refuses a wrong, foreign or expired token" do
+    leave_message
+    foreign = tenants(:other).calls.create!(call_sid: "ntfy-foreign", from_number: @call.from_number, status: :completed)
+    expired = NtfyActionToken.encode(call_id: @call.id, action: "handled")
+    [ nil, "garbage", NtfyActionToken.encode(call_id: @call.id, action: "mark_spam"),
+      NtfyActionToken.encode(call_id: foreign.id, action: "handled") ].each do |token|
+      post ntfy_handled_call_url(@call.id, t: token)
+      assert_response :unauthorized, token.inspect
+    end
+    travel(NtfyActionToken::EXPIRES_IN + 1.minute) do
+      post ntfy_handled_call_url(@call.id, t: expired)
+      assert_response :unauthorized
+    end
+    assert_nil @call.reload.handled_at
+  end
+
   test "rejects token issued for a different action" do
     tok = NtfyActionToken.encode(call_id: @call.id, action: "policy_allow")
     post ntfy_spam_call_url(@call.id, t: tok)
@@ -281,6 +316,10 @@ class NtfyActionsControllerTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def leave_message
+    @call.update!(status: :completed, recording_url: "https://example.com/1.wav")
+  end
 
   def tap_not_spam
     post ntfy_not_spam_call_url(@call.id, t: NtfyActionToken.encode(call_id: @call.id, action: "not_spam"))

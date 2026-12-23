@@ -41,7 +41,7 @@
         <% @recent_calls.each do |call| %>
           <tr>
             <td><%= call.contact_name %></td>
-            <td><%= call_status_badge(call.status) %></td>
+            <td><%= call_status_badge(call) %></td>
             <td><%= link_to admin_time(call.created_at), admin_call_path(call, tenant_id: @tenant.id) %></td>
           </tr>
         <% end %>

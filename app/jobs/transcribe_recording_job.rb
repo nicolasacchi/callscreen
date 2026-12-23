@@ -30,14 +30,15 @@ class TranscribeRecordingJob < ApplicationJob
     local_path = RecordingDownloader.fetch(call)
     call.update!(recording_local_path: local_path)
 
-    transcript = WhisperClient.new(local_path, language: LanguageResolver.for(call)).transcribe.strip
+    heard = WhisperClient.transcribe_call(call, local_path)
+    words = { voicemail_transcript: heard.text, detected_language: heard.language }
 
     # Blocked or marked as spam while this ran: that verdict stands, and there is
     # nothing to announce.
-    return call.update!(voicemail_transcript: transcript) if call.reload.spam?
+    return call.update!(words) if call.reload.spam?
 
     # A recording without words is somebody who hung up after the beep.
-    call.update!(voicemail_transcript: transcript, status: transcript.blank? ? :unknown : :completed)
+    call.update!(**words, status: heard.text.blank? ? :unknown : :completed)
     NotifyJob.perform_later(call.id)
   rescue *RETRYABLE
     raise # defer to retry_on; report_failure runs once on exhaustion

@@ -191,7 +191,10 @@
       <h2>Call Screener</h2>
       <nav aria-label="Primary">
         <%= admin_nav_link t("admin.nav.dashboard"), admin_root_path, "admin/dashboard" %>
-        <%= admin_nav_link t("admin.nav.calls"), admin_calls_path, "admin/calls" %>
+        <% to_call_back = controller_path == "admin/calls" && action_name == "to_call_back" %>
+        <% open_calls = tag.span(follow_up_count, class: "badge badge-uncertain") if follow_up_count.positive? %>
+        <%= admin_nav_link safe_join([ t("follow_up.title"), open_calls ].compact, " "), to_call_back_admin_calls_path, "admin/calls", active: to_call_back %>
+        <%= admin_nav_link t("admin.nav.calls"), admin_calls_path, "admin/calls", active: controller_path == "admin/calls" && !to_call_back %>
         <%= admin_nav_link t("admin.nav.recordings"), admin_recordings_path, "admin/recordings" %>
         <%= admin_nav_link t("admin.nav.contacts"), admin_contacts_path, "admin/contacts" %>
         <%= admin_nav_link t("admin.nav.phrases"), admin_phrases_path, "admin/phrases" %>

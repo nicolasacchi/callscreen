@@ -164,6 +164,16 @@ class SpamClassifierTest < ActiveSupport::TestCase
     assert_equal "Corriere BRT, consegna pacco.", result["summary"]
   end
 
+  test "asks for the summary in the owner's language" do
+    stub_moonshot(body: { classification: "legit", confidence: 0.8, reason: "ok" })
+    SpamClassifier.new("bonjour", from_number: "+33", summary_locale: "en").classify
+
+    assert_requested :post, ENDPOINT do |req|
+      prompt = JSON.parse(req.body)["messages"].first["content"]
+      prompt.include?("one short sentence in English") && !prompt.include?("in Italian")
+    end
+  end
+
   test "injects operator-labeled examples as prior turns (P2-2 few-shot)" do
     stub_moonshot(body: { classification: "spam", confidence: 0.9, reason: "ok" })
     examples = [ { transcript: "vuole cambiare gestore luce e gas", label: "spam" } ]

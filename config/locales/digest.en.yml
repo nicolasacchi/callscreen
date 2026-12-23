@@ -5,8 +5,10 @@ en:
       other: "📊 Your week: %{count} calls"
     let_through: "Let through: %{count}"
     messages: "Messages left: %{count}"
+    still_open: "Messages still open: %{count}"
     screened: "Screened: %{count}"
     spam: "Spam stopped: %{count}"
+    blocked_callers: "Blocked, but kept calling:"
     repeat_callers: "Called more than once without leaving a message:"
     cost: "Cost: %{amount}"
   # Pushes to the operator about the service itself.

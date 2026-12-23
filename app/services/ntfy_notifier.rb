@@ -43,7 +43,10 @@ class NtfyNotifier
     # low/min) — an operator who picks one expects it to take effect. The column
     # defaults to "default", which means "no override, keep the per-call urgency"
     # (spam=low, legit=high) rather than flattening every push to priority 3.
-    def notify(title:, message:, priority: nil, tags: [], url: nil, tenant_priority: nil,
+    #
+    # No tags: ntfy puts the emoji of a tag ("warning", "phone") before the title,
+    # which brings its own, and shows other tags as bare words.
+    def notify(title:, message:, priority: nil, url: nil, tenant_priority: nil,
                call: nil, click: nil, buttons: nil, timeout: 10)
       # Explicit per-tenant opt-out: a tenant whose ntfy_url is "disabled" never
       # sends, even though the ENV fallback would otherwise kick in. Used by the
@@ -73,7 +76,6 @@ class NtfyNotifier
         # as a lost push). Emoji/UTF-8 are intentionally preserved.
         "Title" => sanitize_header(title).truncate(100),
         "Priority" => effective_priority(tenant_priority, priority),
-        "Tags" => Array(tags).join(","),
         "X-Request-ID" => Current.request_id.to_s
       }
       click ||= "#{app_url}/admin/calls/#{call.id}" if call

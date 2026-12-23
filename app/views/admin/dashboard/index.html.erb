@@ -3,6 +3,18 @@
 
 <%= render "call_mode", tenant: viewing_tenant %>
 
+<% if @stats[:total_all].positive? %>
+  <section class="card" id="to_call_back" aria-labelledby="to_call_back_title">
+    <h3 id="to_call_back_title"><%= t("follow_up.title") %></h3>
+    <% if follow_up_count.positive? %>
+      <p style="margin-bottom: 0.75rem; font-size: 1rem;"><%= t("follow_up.waiting", count: follow_up_count) %></p>
+      <%= link_to t("follow_up.open_list"), to_call_back_admin_calls_path, class: "btn btn-primary" %>
+    <% else %>
+      <p style="color: var(--text-muted);"><%= t("follow_up.empty") %></p>
+    <% end %>
+  </section>
+<% end %>
+
 <% if @stats[:total_all].zero? %>
   <% profile_link = if viewing_tenant == current_tenant
        link_to(t("admin.nav.profile"), edit_admin_profile_path)
@@ -102,9 +114,9 @@
         <tr>
           <td><%= link_to admin_time(call.created_at), admin_call_path(call) %></td>
           <td><%= call.contact_name %></td>
-          <td><%= call_status_badge(call.status) %></td>
+          <td><%= call_status_badge(call) %></td>
           <td class="truncate"><%= call.screening_transcript %></td>
-          <td class="truncate"><%= call.ai_reason %></td>
+          <td class="truncate"><%= call.ai_reason if call.verdict? %></td>
         </tr>
       <% end %>
     </tbody>

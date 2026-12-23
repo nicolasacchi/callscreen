@@ -9,6 +9,6 @@ module OperatorAlert
 
   # True when delivered (see NtfyNotifier.notify).
   def alert_operator(title:, message:)
-    NtfyNotifier.notify(title: title, message: message, priority: "high", tags: [ "warning" ])
+    NtfyNotifier.notify(title: title, message: message, priority: "high")
   end
 end

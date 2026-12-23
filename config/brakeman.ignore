@@ -18,8 +18,33 @@
       },
       "user_input": "Call.find(params[:id]).call_sid",
       "confidence": "Weak",
-      "cwe_id": [22],
+      "cwe_id": [
+        22
+      ],
       "note": "False positive. call_sid is validated by FILENAME_FORMAT regex (filename-safe chars + colon/equals for Telnyx base64url, no slash) before path construction in RecordingsController#show, and again at webhook entry in TelnyxController#verify_call_sid_format. Path is built from the static StoragePaths::RECORDINGS root + regex-validated call_sid + literal .wav suffix - no traversal possible. Reviewed 2026-04-30; fingerprint refreshed 2026-12-22 when the root moved to StoragePaths."
+    },
+    {
+      "warning_type": "File Access",
+      "warning_code": 16,
+      "fingerprint": "a87438e3777ef7100742d5380dadf95b772c4e6c17c937e1e26d466623f7d277",
+      "check_name": "SendFile",
+      "message": "Parameter value used in file name",
+      "file": "app/controllers/recordings_controller.rb",
+      "line": 29,
+      "link": "https://brakemanscanner.org/docs/warning_types/file_access/",
+      "code": "send_file(StoragePaths::RECORDINGS.join(\"#{(Call.all or current_tenant.calls).find(params[:id]).call_sid}.wav\"), :type => \"audio/wav\", :disposition => \"attachment\", :filename => download_name((Call.all or current_tenant.calls).find(params[:id])))",
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "RecordingsController",
+        "method": "show"
+      },
+      "user_input": "params[:id]",
+      "confidence": "Weak",
+      "cwe_id": [
+        22
+      ],
+      "note": "False positive, the same path as the entry above: call_sid is validated by FILENAME_FORMAT before the path is built. The download name comes from a translation and the time of the call. Reviewed 2026-12-23."
     },
     {
       "warning_type": "File Access",
@@ -39,7 +64,9 @@
       },
       "user_input": "params[:tone].to_s",
       "confidence": "Weak",
-      "cwe_id": [22],
+      "cwe_id": [
+        22
+      ],
       "note": "False positive. params[:slug], params[:voice], params[:tone] are each validated before path construction in GreetingsController#show: (1) regex (lowercase a-z0-9_, max 40 chars, no slash); (2) Phrase.exists?(slug); (3) valid_voice_and_tone? — catalog voices via Setting::ALLOWED_VOICES, cloned _t<id> voices via a required GreetingSignature, tone via GreetingCatalog::TONE_SLUGS (base, allowing the _en suffix). GreetingsStorage.path_for additionally raises on any non-[a-z0-9_] component and confines to ROOT. No traversal possible. Reviewed 2026-05-30 (SEC-9 signed cloned-voice serving)."
     },
     {
@@ -60,7 +87,9 @@
       },
       "user_input": ":admin",
       "confidence": "High",
-      "cwe_id": [915],
+      "cwe_id": [
+        915
+      ],
       "note": "Intentional. Admin::TenantsController is gated by `before_action :require_super_admin!`, so only an existing super-admin can mass-assign :admin or :active. The corresponding ProfilesController (used by all other tenants for self-edit) does NOT permit :admin. Reviewed 2026-05-09."
     }
   ],

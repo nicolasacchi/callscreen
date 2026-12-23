@@ -30,7 +30,7 @@ module Admin
       get admin_recordings_url
       assert_response :success
       assert_match call.from_number, @response.body
-      assert_match "Streamed from Telnyx on first play", @response.body
+      assert_match "it may take a few seconds before it plays", @response.body
     end
 
     test "stops listing a call once retention has removed its audio" do

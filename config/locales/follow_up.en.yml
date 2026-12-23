@@ -1,0 +1,46 @@
+en:
+  # Calls that still wait for the owner: the list, the button in the pushes and
+  # the evening reminder.
+  follow_up:
+    title: "To call back"
+    empty: "Nobody is waiting for you to call back."
+    empty_hint: "When somebody leaves a message, you find it here until you tap “Done”."
+    waiting:
+      one: "One person is waiting for you to call back."
+      other: "%{count} people are waiting for you to call back."
+    open_list: "See who"
+    today: "Today at %{time}"
+    yesterday: "Yesterday at %{time}"
+    calls:
+      one: "%{count} call"
+      other: "%{count} calls"
+    listen: "No transcript available: listen to the recording."
+    message_lost: "They left a message, but the recording was lost."
+    no_number: "Withheld number: you cannot call back."
+    call_back: "Call back"
+    call_back_name: "Call back %{name}"
+    handled: "Done"
+    handled_name: "Done: %{name}"
+    done: "Done: %{name}."
+    undo: "Undo"
+    reopen: "Put back on the list to call back"
+    marked_handled: "Done: no longer on the list to call back."
+    reopened: "Back on the list to call back."
+    reminder:
+      title:
+        one: "📞 One person to call back"
+        other: "📞 %{count} people to call back"
+      others:
+        one: "and one more"
+        other: "and %{count} more"
+    profile:
+      label: "Reminder of calls to return"
+      hint: "One notification a day at this hour, only if somebody is still waiting. At most three evenings for the same call."
+      none: "No reminder"
+  pushes:
+    buttons:
+      handled: "Done"
+  activerecord:
+    attributes:
+      tenant:
+        follow_up_hour: "Reminder of calls to return"

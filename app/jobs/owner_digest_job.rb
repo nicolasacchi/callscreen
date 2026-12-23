@@ -1,5 +1,6 @@
 # Pushes the summary of the seven days before `upto` to one owner, once a week.
 class OwnerDigestJob < ApplicationJob
+  include OwnerSummary
   queue_as :notifications
 
   # Nothing here is urgent: wait out a push server that is down for a while.
@@ -7,11 +8,12 @@ class OwnerDigestJob < ApplicationJob
     Rails.logger.error("OwnerDigestJob gave up: #{error.message}")
   end
 
+  SENT_KEY = "weekly_digest_sent".freeze
   PERIOD = 7.days
-  MAX_REPEAT_CALLERS = 5
-  # Every status a call with something to listen to can end in: "unknown" is a
-  # silent recording and "spam" is not a message.
-  MESSAGE_STATUSES = %w[legit uncertain completed voicemail].freeze
+  MAX_CALLERS = 5
+  # A block by the owner. These calls are rejected without a push, so a number
+  # blocked by mistake shows up nowhere else.
+  OWNER_BLOCK_SOURCES = %w[blacklist railsdav].freeze
 
   def perform(owner_id, upto)
     owner = Tenant.active.find_by(id: owner_id)
@@ -19,55 +21,33 @@ class OwnerDigestJob < ApplicationJob
     calls = owner.calls.where(created_at: (upto - PERIOD)..upto).includes(:contact).to_a
     return if calls.empty?
 
-    week = upto.to_date.beginning_of_week.iso8601
-    return unless claim(owner, week)
-    return if I18n.with_locale(owner.admin_locale) { push_digest(owner, calls) }
-
-    release(owner, week)
-    raise NtfyNotifier::DeliveryError, "weekly digest for owner #{owner.id} was not delivered"
+    once_per_period(owner, upto.to_date.beginning_of_week.iso8601) { push_digest(owner, calls) }
   end
 
   private
 
-  # Taken before the push and given back when it fails, like NotifiableClaim:
-  # of two runs for the same week only one sends.
-  def claim(owner, week)
-    key = sent_key(owner)
-    Setting.find_or_create_by!(key: key)
-    Setting.where(key: key).where("value IS NULL OR value <> ?", week).update_all(value: week).positive?
-  end
-
-  def release(owner, week)
-    Setting.where(key: sent_key(owner), value: week).update_all(value: nil)
-  end
-
-  def sent_key(owner) = "weekly_digest_sent_#{owner.id}"
-
-  # Without an address of their own, only the default owner is reached through
-  # NTFY_URL: it is the operator's phone, and this names other people's callers.
-  def push_address?(owner)
-    return owner.default? && ENV["NTFY_URL"].present? if owner.ntfy_url.blank?
-    owner.ntfy_url != "disabled"
-  end
-
   def push_digest(owner, calls)
     NtfyNotifier.notify(
       title: I18n.t("digest.title", count: calls.size),
-      message: message(calls),
-      tags: [ "bar_chart" ],
+      message: message(owner, calls),
+      priority: summary_priority(owner),
       url: owner.ntfy_url,
       tenant_priority: owner.ntfy_priority,
       click: "#{NtfyNotifier.app_url}/admin/calls"
     )
   end
 
-  def message(calls)
+  def message(owner, calls)
+    open = (calls.map(&:id) & owner.calls.to_follow_up.ids).size
     lines = [
       I18n.t("digest.let_through", count: calls.count { |call| call.routing_disposition == "ring" }),
-      I18n.t("digest.messages", count: calls.count { |call| left_message?(call) }),
+      I18n.t("digest.messages", count: calls.count(&:left_message?)),
+      (I18n.t("digest.still_open", count: open) if open.positive?),
       I18n.t("digest.screened", count: calls.count { |call| call.routing_disposition == "screen" }),
       I18n.t("digest.spam", count: calls.count(&:spam?))
-    ]
+    ].compact
+    blocked = blocked_callers(calls)
+    lines.push(I18n.t("digest.blocked_callers"), *blocked) if blocked.any?
     repeat = repeat_callers(calls)
     lines.push(I18n.t("digest.repeat_callers"), *repeat) if repeat.any?
     cost = ActiveSupport::NumberHelper.number_to_currency(calls.sum(&:total_cost_usd), unit: "$", precision: 2)
@@ -75,21 +55,28 @@ class OwnerDigestJob < ApplicationJob
     lines.join("\n")
   end
 
-  def left_message?(call)
-    call.recording_url.present? && MESSAGE_STATUSES.include?(call.status)
+  def blocked_callers(calls)
+    rejected = calls.select { |call| call.spam? && OWNER_BLOCK_SOURCES.include?(call.ai_classification_source) }
+    named_with_count(rejected.group_by(&:from_number).values)
   end
 
   # People still trying to reach the owner: several calls, no message, never
   # answered. A withheld number is not one person.
   def repeat_callers(calls)
-    calls.group_by(&:from_number).values
-         .select { |theirs| theirs.many? && theirs.none? { |call| settled?(call) } && theirs.first.listable_number? }
-         .sort_by { |theirs| [ -theirs.size, theirs.first.from_number ] }
-         .first(MAX_REPEAT_CALLERS)
-         .map { |theirs| "• #{theirs.first.contact_name.squish.truncate(60)} (#{theirs.size})" }
+    named_with_count(calls.group_by(&:from_number).values.select do |theirs|
+      theirs.many? && theirs.none? { |call| settled?(call) } && theirs.first.listable_number?
+    end)
   end
 
+  # Those who called most, first.
+  def named_with_count(callers)
+    callers.sort_by { |theirs| [ -theirs.size, theirs.first.from_number.to_s ] }
+           .first(MAX_CALLERS)
+           .map { |theirs| "• #{CallPushText.new(theirs.first).caller_name} (#{theirs.size})" }
+  end
+
+  # Rejected for calling too often is not a verdict: those callers try hardest.
   def settled?(call)
-    call.spam? || left_message?(call) || call.ring_result == "answered"
+    ClassifierFeedback.spam_verdict?(call) || call.left_message? || call.ring_result == "answered"
   end
 end

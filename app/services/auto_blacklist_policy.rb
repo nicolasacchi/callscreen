@@ -34,7 +34,7 @@ class AutoBlacklistPolicy
     window = window.nil? ? 7 : window.to_i
     return none if window <= 0
 
-    count = @contact.recent_spam_count(within: window.days)
+    count = ClassifierFeedback.spam_verdicts(@contact.calls.where(created_at: window.days.ago..)).count
     return none if count < threshold.to_i
 
     Decision.new(blacklist: true, count: count, window_days: window, threshold: threshold.to_i)

@@ -205,6 +205,8 @@ Two retention windows, both configured via the admin Settings page:
 | `auto_delete_transcripts_days` | 30 | `voicemail_transcript`, `screening_transcript`, and `ai_classification` columns on Call rows past this age |
 
 Phone numbers on curated Contacts (named, whitelisted, or blacklisted) are retained indefinitely so blacklist/whitelist decisions continue to work across cleanup runs. The same window that scrubs transcripts also prunes (a) Call rows for calls rejected at `call.initiated` (rate limit, blacklist, rule, railsdav block, global spam DB — sources that never produce a recording) and (b) auto-created Contacts with no remaining calls and no operator data. Screened and legit Call rows keep `from_number` and the billing columns indefinitely. Calls rejected by `CallPolicy` never create a Contact row in the first place; a choice made on the call page or from a push creates one on demand. To remove a contact from the address book without erasing its historical call records, delete it from **Contacts**; this is an unlink operation, not a privacy erasure. For verified erasure, use the retention/DSAR procedure and remove associated call audio and PII according to policy.
+A call kept with "Keep" on its page is exempt from both windows for as long as it is kept. "Delete" on the same page removes a call at once: audio (here and at Telnyx), transcripts, the row, and its copy in railsdav. An audit row with the cost but without the caller stays.
+
 `CleanupRecordingsJob` runs daily at 03:00 Europe/Rome via Solid Queue's recurring scheduler (`config/recurring.yml`).
 
 ---
@@ -228,7 +230,7 @@ Pages:
 | Symptom | Where to look |
 |---|---|
 | Webhook returning 401 | `Telnyx-Signature-Ed25519` header missing or `TELNYX_PUBLIC_KEY` wrong; OR (fallback path) `?token=` mismatch with `WEBHOOK_TOKEN`. Check `bin/rails log:tail` for the request_id. |
-| Voicemails not being transcribed | Check `SOLID_QUEUE_IN_PUMA=1` is set in the deployed container, then `bin/rails callscreen:purge_failed_jobs` after fixing whatever raised. |
+| Voicemails not being transcribed | Check `SOLID_QUEUE_IN_PUMA=1` is set in the deployed container, then `bin/rails callscreen:purge_failed_jobs` after fixing whatever raised. After a Whisper outage, recordings of the last three days are transcribed by themselves, up to five every 15 minutes. |
 | ntfy not firing | Check the consecutive-failure warning in logs; verify `NTFY_URL` is reachable from the container. |
 | Screened calls come out "uncertain" with a reason like `HTTP 404` or `LLM timeout` | No model gave a verdict. The operator gets an alert after three such calls in a row or a failed daily test. Set `OPENROUTER_MODEL` / `OPENROUTER_FALLBACK_MODELS` to models that exist; check the key and the credit. |
 | A saved contact goes to voicemail instead of ringing | The call page shows what was decided and why. Usually the mobile had diverted the call itself: set a second phone or a SIP address as forward number. Otherwise a call mode or the quiet hours are active. |

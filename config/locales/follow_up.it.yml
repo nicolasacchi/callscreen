@@ -1,0 +1,46 @@
+it:
+  # Calls that still wait for the owner: the list, the button in the pushes and
+  # the evening reminder.
+  follow_up:
+    title: "Da richiamare"
+    empty: "Nessuno aspetta di essere richiamato."
+    empty_hint: "Quando qualcuno lascia un messaggio, lo trovi qui finché non tocchi «Fatto»."
+    waiting:
+      one: "Una persona aspetta di essere richiamata."
+      other: "%{count} persone aspettano di essere richiamate."
+    open_list: "Vedi chi"
+    today: "Oggi alle %{time}"
+    yesterday: "Ieri alle %{time}"
+    calls:
+      one: "%{count} chiamata"
+      other: "%{count} chiamate"
+    listen: "Trascrizione non disponibile: ascolta la registrazione."
+    message_lost: "Ha lasciato un messaggio, ma la registrazione è andata persa."
+    no_number: "Numero nascosto: non si può richiamare."
+    call_back: "Richiama"
+    call_back_name: "Richiama %{name}"
+    handled: "Fatto"
+    handled_name: "Fatto: %{name}"
+    done: "Fatto: %{name}."
+    undo: "Annulla"
+    reopen: "Rimetti in «Da richiamare»"
+    marked_handled: "Fatto: non è più in «Da richiamare»."
+    reopened: "È di nuovo in «Da richiamare»."
+    reminder:
+      title:
+        one: "📞 Una persona da richiamare"
+        other: "📞 %{count} persone da richiamare"
+      others:
+        one: "e un'altra"
+        other: "e altre %{count}"
+    profile:
+      label: "Promemoria di chi devi richiamare"
+      hint: "Una notifica al giorno a quest'ora, solo se qualcuno aspetta ancora. Per la stessa chiamata al massimo tre sere."
+      none: "Nessun promemoria"
+  pushes:
+    buttons:
+      handled: "Fatto"
+  activerecord:
+    attributes:
+      tenant:
+        follow_up_hour: "Promemoria di chi devi richiamare"

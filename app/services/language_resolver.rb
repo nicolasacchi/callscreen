@@ -1,6 +1,5 @@
-# Resolves "it" or "en" for a call. Single source of truth used by both
-# TelnyxController and ScreeningJob; replaces the duplicated
-# `caller_language` helpers that previously lived in both files.
+# Resolves "it" or "en" for a call: the language it is greeted in, and what
+# Whisper is told to expect unless the number is foreign.
 #
 # Precedence:
 #   1. contact.language override (if the contact exists and set the field)
@@ -29,5 +28,11 @@ class LanguageResolver
 
   def self.from_e164(number)
     number.to_s.start_with?("+39") ? "it" : "en"
+  end
+
+  # Known and not Italian. A withheld number is neither.
+  def self.foreign_number?(call)
+    number = call.from_number.to_s
+    number.start_with?("+") && !number.start_with?("+39")
   end
 end

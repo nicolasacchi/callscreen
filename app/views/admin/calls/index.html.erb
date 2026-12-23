@@ -54,7 +54,7 @@
           <% end %>
         </td>
         <td>
-          <%= call_status_badge(call.status) %>
+          <%= call_status_badge(call) %>
           <% if call.unattributed %>
             <span class="badge" style="background: rgba(245, 158, 11, 0.15); color: var(--warning);" title="<%= t("admin.calls.unattributed_hint") %>"><%= t("admin.calls.unattributed") %></span>
           <% end %>
@@ -62,7 +62,7 @@
         <td class="truncate"><%= truncate(call.screening_transcript, length: 60) %></td>
         <td class="truncate"><%= truncate(call.voicemail_transcript, length: 60) %></td>
         <td><%= call.duration_seconds ? t("admin.calls.seconds", value: call.duration_seconds) : "-" %></td>
-        <td><%= call.confidence_pct ? "#{call.confidence_pct}%" : "-" %></td>
+        <td><%= call.verdict? && call.confidence_pct ? "#{call.confidence_pct}%" : "-" %></td>
       </tr>
     <% end %>
   </tbody>

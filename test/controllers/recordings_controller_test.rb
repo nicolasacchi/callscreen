@@ -49,6 +49,19 @@ class RecordingsControllerTest < ActionDispatch::IntegrationTest
     FileUtils.rm_f(path) if path
   end
 
+  test "downloads the recording under a name that tells the time and not the number" do
+    call = calls(:legit_completed)
+    call.update!(created_at: Time.utc(2026, 1, 10, 12, 5))
+    path = StoragePaths::RECORDINGS.join("#{call.call_sid}.wav")
+    File.binwrite(path, "RIFF dummy wav data")
+
+    get recording_url(call, download: 1)
+    assert_response :success
+    assert_match(/\Aattachment; filename="call-2026-01-10-1305\.wav"/, @response.headers["Content-Disposition"])
+  ensure
+    FileUtils.rm_f(path) if path
+  end
+
   test "fetches from Telnyx when local file is missing but recording_url is set" do
     call = calls(:legit_completed)
     path = StoragePaths::RECORDINGS.join("#{call.call_sid}.wav")

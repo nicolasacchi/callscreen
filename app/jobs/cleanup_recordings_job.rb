@@ -17,6 +17,7 @@ class CleanupRecordingsJob < ApplicationJob
   # working across cleanup runs; auto-created Contacts left with zero calls
   # and no operator data are pruned. Stale caller numbers in audit-log
   # metadata are scrubbed past the transcript window.
+  # A call its owner keeps (kept_at) is left alone for as long as it is kept.
   def perform
     delete_audio_recordings
     nullify_transcripts
@@ -26,17 +27,29 @@ class CleanupRecordingsJob < ApplicationJob
     scrub_audit_pii
   end
 
-  private
+  # When the nightly run starts (config/recurring.yml).
+  RUN_HOUR = 3
+  RUN_ZONE = "Europe/Rome".freeze
 
-  def retention_days(key)
+  def self.retention_days(key)
     days = Setting.get(key).to_i
     days.positive? ? days : 30
   end
 
+  # The day of the first run that finds the call past the retention window `key`.
+  def self.deletion_date(call, key)
+    due = [ call.created_at + retention_days(key).days, Time.current ].max.in_time_zone(RUN_ZONE)
+    due.hour < RUN_HOUR ? due.to_date : due.to_date + 1
+  end
+
+  private
+
+  def retention_days(key) = self.class.retention_days(key)
+
   def delete_audio_recordings
     cutoff = retention_days("auto_delete_days").days.ago
     ids = []
-    Call.where(created_at: ..cutoff).where.not(recording_local_path: nil)
+    Call.where(created_at: ..cutoff, kept_at: nil).where.not(recording_local_path: nil)
         .select(:id, :recording_local_path).find_each do |call|
       FileUtils.rm_f(call.recording_local_path)
       ids << call.id
@@ -47,7 +60,7 @@ class CleanupRecordingsJob < ApplicationJob
 
   def nullify_transcripts
     cutoff = retention_days("auto_delete_transcripts_days").days.ago
-    Call.where(created_at: ..cutoff)
+    Call.where(created_at: ..cutoff, kept_at: nil)
         .where("voicemail_transcript IS NOT NULL OR screening_transcript IS NOT NULL OR ai_classification IS NOT NULL")
         .in_batches.update_all(
           voicemail_transcript: nil,
@@ -57,7 +70,7 @@ class CleanupRecordingsJob < ApplicationJob
     # The railsdav snapshot keeps the policy that explains the routing, but the
     # caller's name and the family member's username are personal data with
     # the same lifetime as the transcript they came with.
-    Call.where(created_at: ..cutoff)
+    Call.where(created_at: ..cutoff, kept_at: nil)
         .where("json_extract(external_lookup_meta, '$.name') IS NOT NULL " \
                "OR json_extract(external_lookup_meta, '$.family_member') IS NOT NULL")
         .in_batches.update_all("external_lookup_meta = json_remove(external_lookup_meta, '$.name', '$.family_member')")
@@ -89,7 +102,7 @@ class CleanupRecordingsJob < ApplicationJob
   # keeps the Contact#calls_count counter cache accurate.
   def prune_rejected_calls
     cutoff = retention_days("auto_delete_transcripts_days").days.ago
-    Call.where(created_at: ..cutoff, status: :spam,
+    Call.where(created_at: ..cutoff, status: :spam, kept_at: nil,
                ai_classification_source: REJECTED_AT_INITIATED_SOURCES,
                recording_local_path: nil, recording_url: nil)
         .find_each(&:destroy!)

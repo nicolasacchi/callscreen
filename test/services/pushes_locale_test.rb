@@ -1,7 +1,7 @@
 require "test_helper"
 
 class PushesLocaleTest < ActiveSupport::TestCase
-  %w[pushes countries].each do |file|
+  %w[pushes countries follow_up digest].each do |file|
     test "#{file}: both languages have the same keys and placeholders" do
       italian, english = %w[it en].map do |locale|
         flatten(YAML.load_file(Rails.root.join("config/locales/#{file}.#{locale}.yml")).fetch(locale))

@@ -34,7 +34,7 @@
           <strong><%= phone_link(call.from_number) %></strong>
         <% end %>
         <time datetime="<%= call.created_at.iso8601 %>" style="color: var(--text-muted);"><%= admin_time(call.created_at) %></time>
-        <%= call_status_badge(call.status) %>
+        <%= call_status_badge(call) %>
         <% if call.duration_seconds.to_i.positive? %>
           <span style="color: var(--text-muted);"><%= t("admin.calls.seconds", value: call.duration_seconds) %></span>
         <% end %>

@@ -3,12 +3,30 @@ en:
     ringing: "📲 %{caller} is calling you"
     spam: "📵 Spam: %{caller}"
     uncertain: "⚠️ Not sure: %{caller}"
+    keeps_calling: "🔁 Keeps calling: %{caller}"
     missed: "📞 Missed call: %{caller}"
     silent: "❓ Unknown: %{caller}"
     spoke: "📞 From %{caller}"
     left_message: "📨 %{caller} left a message"
     left_message_with_duration: "📨 %{caller} left a message (%{seconds} s)"
     recording_lost: "⚠️ Message lost: %{caller}"
+
+    repeated:
+      one: "%{ordinal} call in %{count} minute"
+      other: "%{ordinal} call in %{count} minutes"
+    repeated_often:
+      one: "%{calls} calls in %{count} minute"
+      other: "%{calls} calls in %{count} minutes"
+    ordinals:
+      "2": "Second"
+      "3": "Third"
+      "4": "Fourth"
+      "5": "Fifth"
+      "6": "Sixth"
+      "7": "Seventh"
+      "8": "Eighth"
+      "9": "Ninth"
+      "10": "Tenth"
 
     from: "From: %{number}"
     withheld: "Withheld number"
@@ -20,12 +38,16 @@ en:
     open_mode_passed: "Not one of your contacts: let through because you were expecting a call."
 
     quoted: "“%{text}”"
+    quoted_in: "In %{language}: “%{text}”"
+    late_transcript: "The transcript has arrived: this is not a new call."
     no_transcript: "No transcript available: listen to the recording in the app."
     recording_lost_line: "The recording of the call did not arrive."
     nobody_answered: "The phone rang, but nobody answered."
     no_message: "They left no message."
     hung_up_screening: "They hung up before saying who they are."
     said_nothing: "The caller said nothing."
+    too_frequent: "I did not let this call through: they call too often."
+    too_many_withheld: "I did not let this call through: too many calls from withheld numbers within a few minutes."
     auto_blocked: "🚫 Too many spam calls: this number is now blocked. If that is a mistake, tap “%{button}”."
 
     reason: "Reason: %{reason}"
@@ -33,7 +55,7 @@ en:
     verdict: "Classification: %{status}"
     verdict_with_confidence: "Classification: %{status} (%{percent}%)"
     unsure: "The assistant is not sure: it could be spam."
-    classifier_unavailable: "Classification not available."
+    classifier_unavailable: "The assistant could not assess this call."
     global_spam: "⚠️ On the shared spam list"
     global_spam_reports:
       one: "%{count} report"

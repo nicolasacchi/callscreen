@@ -214,10 +214,43 @@ module Admin
 
       get admin_call_url(call)
       assert_response :success
-      assert_match "Stated name", @response.body
-      assert_match "Mario Rossi", @response.body
-      assert_match "Stated organisation", @response.body
-      assert_match "BRT Corriere", @response.body
+      assert_select "#main section p", text: "Introduced themselves as: Mario Rossi — BRT Corriere"
+    end
+
+    test "a call rejected only for coming too often is not called spam" do
+      call = @tenant.calls.create!(
+        call_sid: "show-burst-001", from_number: "+393331110077", status: :spam, flow_state: "done",
+        ai_classification_source: "rate_limit", routing: { "disposition" => "spam" },
+        ai_classification: { "classification" => "spam", "confidence" => 1.0, "reason" => "Rate limited" }
+      )
+      withheld = call.dup.tap { |other| other.update!(call_sid: "show-burst-002", from_number: "anonymous") }
+
+      { admin_call_url(call) => "Calls too often", admin_call_url(withheld) => "Too many calls",
+        admin_calls_url(q: call.from_number) => "Calls too often" }.each do |url, label|
+        get url
+        assert_select "#main .badge", text: label
+        assert_select "#main .badge-spam", count: 0
+        assert_select "#main", text: /Rate limited|100%/, count: 0
+      end
+      get admin_root_url
+      assert_select "#main .badge", text: "Calls too often"
+      assert_no_match "Rate limited", @response.body
+
+      # With a verdict from before it is a spammer who keeps trying.
+      call.dup.update!(call_sid: "show-burst-000", ai_classification_source: "llm", created_at: 1.day.ago)
+      get admin_call_url(call)
+      assert_select "#main .badge-spam", text: "spam"
+    end
+
+    test "a call the assistant could not assess says so, with the error among the technical data" do
+      call = @tenant.calls.create!(
+        call_sid: "show-error-001", from_number: "+393331110078", status: :uncertain, flow_state: "done",
+        ai_classification: { "classification" => "uncertain", "confidence" => 0.0, "reason" => "LLM timeout", "error" => true }
+      )
+      get admin_call_url(call)
+      assert_select ".card p", text: "The assistant could not assess this call."
+      assert_select ".card:not(#call-technical)", text: /LLM timeout|0%/, count: 0
+      assert_select "#call-technical dd", text: "LLM timeout"
     end
 
     test "show escapes markup in the stated name" do
@@ -291,10 +324,111 @@ module Admin
 
       get admin_call_url(call)
       assert_response :success
-      assert_no_match "Stated name", @response.body
-      assert_no_match "Stated organisation", @response.body
+      assert_no_match "Introduced themselves", @response.body
       assert_no_match "Added automatically", @response.body
       assert_no_match "A family member", @response.body
+    end
+
+    test "show answers who, what and how to reply before anything technical" do
+      call = @tenant.calls.create!(
+        call_sid: "show-order-001", from_number: contacts(:regular).phone, contact: contacts(:regular),
+        status: :legit, flow_state: "done", recording_url: "https://s3.amazonaws.com/telephony-recorder/abc.wav",
+        screening_transcript: "Sono qui sotto con il pacco", voicemail_transcript: "Sono qui sotto con il pacco",
+        ai_classification: { "classification" => "legit", "confidence" => 0.8, "reason" => "ok",
+                             "summary" => "Il corriere aspetta al cancello." }
+      )
+      get admin_call_url(call)
+      assert_response :success
+      assert_select "h1", contacts(:regular).name
+
+      parts = [ "<h1>", "Il corriere aspetta al cancello.", "<audio", "btn btn-primary", "Sono qui sotto con il pacco",
+                "call-policy-heading", "id=\"call-technical\"", "show-order-001" ]
+      main = @response.body[@response.body.index("<h1>")..]
+      positions = parts.map { |part| main.index(part) }
+      assert_equal positions.compact.sort, positions, parts.zip(positions).inspect
+      assert_equal 1, main.scan("Sono qui sotto con il pacco").size
+      assert_select "details#call-technical:not([open])"
+      assert_select "a[href=?]", "https://wa.me/#{call.from_number.delete("+")}"
+    end
+
+    test "a message whose audio got lost offers no player, download or deletion date" do
+      call = calls(:legit_completed)
+      lost = { recording_url: "https://s3.amazonaws.com/telephony-recorder/abc.wav", recording_local_path: nil,
+               screening_transcript: nil, voicemail_transcript: nil, notified_at: Time.current }
+      %i[failed completed].each do |status|
+        call.update!(**lost, status: status)
+        get admin_call_url(call)
+        assert_select "#main section", text: /the recording was lost/
+        assert_select "audio, a[href*='download=1']", count: 0
+        assert_select "#main section", text: /will be deleted on/, count: 0
+      end
+
+      # Still being fetched: nobody has given up on it.
+      call.update!(notified_at: nil)
+      get admin_call_url(call)
+      assert_select "audio"
+    end
+
+    test "a call still going on is not said to be without a message" do
+      call = calls(:screening)
+      get admin_call_url(call)
+      assert_select "#main section", text: /No message\./, count: 0
+      call.update!(status: :unknown, flow_state: "done")
+      get admin_call_url(call)
+      assert_select "#main section", text: /No message\./
+    end
+
+    test "keeping a call and letting it go again" do
+      call = calls(:legit_completed)
+      get admin_call_url(call)
+      assert_select "section", text: /will be deleted on/
+
+      post keep_admin_call_url(call)
+      assert_redirected_to admin_call_path(call)
+      assert call.reload.kept_at
+      get admin_call_url(call)
+      assert_select "section", text: /You are keeping it/
+
+      post keep_admin_call_url(call, undo: 1)
+      assert_nil call.reload.kept_at
+    end
+
+    test "deleting a call leads back to the list; one still going on stays" do
+      call = calls(:legit_completed)
+      get admin_call_url(call)
+      assert_select "form[action=?] input[name=_method][value=delete]", admin_call_path(call)
+      delete admin_call_url(call)
+      assert_redirected_to admin_calls_path
+      refute Call.exists?(call.id)
+
+      live = calls(:screening)
+      get admin_call_url(live)
+      assert_select "form[action=?] input[name=_method][value=delete]", admin_call_path(live), count: 0
+      delete admin_call_url(live)
+      assert_redirected_to admin_call_path(live)
+      assert_match(/still going on/, flash[:alert])
+      assert Call.exists?(live.id)
+    end
+
+    test "another owner's call can be neither kept nor deleted" do
+      foreign = tenants(:other).calls.create!(call_sid: "foreign-delete", from_number: "+393880000001",
+                                              status: :completed, flow_state: "done")
+      delete admin_call_url(foreign)
+      assert_response :not_found
+      post keep_admin_call_url(foreign)
+      assert_response :not_found
+      assert_nil foreign.reload.kept_at
+    end
+
+    test "the pages with statistics open after a call with a verdict was deleted" do
+      call = calls(:legit_completed)
+      call.update!(ai_classification_source: "llm", ai_classification: { "classification" => "legit" })
+      post mark_spam_admin_call_url(call)
+      delete admin_call_url(call)
+      [ admin_root_url, admin_calls_url, admin_costs_url, admin_contacts_url ].each do |url|
+        get url
+        assert_response :success
+      end
     end
 
     test "another tenant's call is not visible to the current tenant" do
@@ -388,9 +522,10 @@ module Admin
       )
       get admin_call_url(call)
       assert_response :success
-      assert_select "h1", "Dettaglio chiamata"
+      assert_select "h1", "+393331110009"
+      assert_select "details summary", "Dati tecnici e costi"
       assert_match "1 segnalazione", @response.body
-      assert_no_match(/Call Detail|Screening Transcript|AI Classification|Voicemail Transcript|Stated name|>Cost<|>Recording<|Mark Legit|Whitelist Number|Block Number|>Back</, @response.body)
+      assert_no_match(/Call Detail|Screening Transcript|AI Classification|Voicemail Transcript|Introduced themselves|>Cost<|>Recording<|Mark Legit|Whitelist Number|Block Number|>Back</, @response.body)
 
       post mark_legit_admin_call_url(call)
       assert_equal "Chiamata segnata come legittima.", flash[:notice]

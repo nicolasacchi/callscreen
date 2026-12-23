@@ -11,7 +11,8 @@ namespace :callscreen do
     call = Call.find(args[:call_id])
     abort "Call ##{call.id} has no screening_transcript" if call.screening_transcript.blank?
 
-    result = SpamClassifier.new(call.screening_transcript, from_number: call.from_number).classify
+    result = SpamClassifier.new(call.screening_transcript, from_number: call.from_number,
+                                summary_locale: call.tenant.admin_locale).classify
     call.update!(ai_classification: result)
     puts "Reclassified Call ##{call.id}: #{result.inspect}"
   end

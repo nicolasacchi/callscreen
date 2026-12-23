@@ -16,8 +16,7 @@ module ApplicationHelper
   # literal that showed wrong wall-clock times to tenants in other zones.
   # Sidebar nav link that marks the current page for both sighted users (the
   # .active class) and assistive tech (aria-current="page").
-  def admin_nav_link(label, path, controller)
-    active = controller_path == controller
+  def admin_nav_link(label, path, controller, active: controller_path == controller)
     link_to label, path, class: ("active" if active), aria: { current: (active ? "page" : nil) }
   end
 

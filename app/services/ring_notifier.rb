@@ -13,8 +13,7 @@ class RingNotifier
 
     NtfyNotifier.notify(
       title: text.t(:ringing, caller: text.caller_name), message: lines.join("\n"),
-      priority: "high", tags: [ "telephone_receiver" ],
-      url: call.tenant.ntfy_url, tenant_priority: call.tenant.ntfy_priority,
+      priority: "high", url: call.tenant.ntfy_url, tenant_priority: call.tenant.ntfy_priority,
       call: call, buttons: NtfyCallButtons.while_ringing(call), timeout: TIMEOUT_SECS
     )
   rescue StandardError => e

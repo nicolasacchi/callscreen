@@ -6,4 +6,4 @@ it:
       tenant_filter_label: "Filtra le registrazioni per tenant"
       detail: "Dettagli"
       player_label: "Registrazione di %{caller}, %{time}"
-      streamed: "Al primo ascolto viene scaricata da Telnyx."
+      streamed: "La prima volta può volerci qualche secondo prima di sentirla."

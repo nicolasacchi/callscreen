@@ -16,6 +16,7 @@ Rails.application.routes.draw do
   post "ntfy/calls/:call_id/policy/:policy", to: "ntfy_actions#policy", as: :ntfy_policy_call
   post "ntfy/calls/:call_id/not_spam",  to: "ntfy_actions#not_spam",  as: :ntfy_not_spam_call
   post "ntfy/calls/:call_id/spam",      to: "ntfy_actions#mark_spam", as: :ntfy_spam_call
+  post "ntfy/calls/:call_id/handled",   to: "ntfy_actions#handled",   as: :ntfy_handled_call
   post "ntfy/calls/:call_id/report_spam_globally",
        to: "ntfy_actions#report_spam_globally", as: :ntfy_report_spam_globally_call
 
@@ -49,8 +50,11 @@ Rails.application.routes.draw do
   # with admin=true (the operator) additionally manage other tenants.
   namespace :admin do
     root to: "dashboard#index"
-    resources :calls, only: [ :index, :show ] do
+    resources :calls, only: [ :index, :show, :destroy ] do
+      collection { get :to_call_back }
       member do
+        post :handled
+        post :keep
         post :mark_spam
         post :mark_legit
         post :call_policy

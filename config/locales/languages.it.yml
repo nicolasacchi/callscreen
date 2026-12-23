@@ -1,0 +1,17 @@
+# What a caller spoke: the languages in WhisperClient::PLAUSIBLE_LANGUAGES.
+it:
+  languages:
+    ar: "arabo"
+    de: "tedesco"
+    en: "inglese"
+    es: "spagnolo"
+    fr: "francese"
+    it: "italiano"
+    nl: "olandese"
+    pl: "polacco"
+    pt: "portoghese"
+    ro: "rumeno"
+    ru: "russo"
+    sq: "albanese"
+    uk: "ucraino"
+    zh: "cinese"

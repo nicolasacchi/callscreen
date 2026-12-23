@@ -11,27 +11,30 @@ module Admin
       @scope_label, scope = resolve_scope
       window = @period_days.days.ago
       tz     = (current_tenant&.time_zone.presence || DEFAULT_TZ)
+      month_start = Time.use_zone(tz) { Time.current.beginning_of_month }
 
       windowed = scope.where("created_at > ?", window)
+      erased   = ErasedCallCosts.since([ window, month_start ].min, tenant: (viewing_tenant unless all_tenants?))
+      erased_in_window = erased.select { |entry| entry.at > window }
 
-      @total_telnyx   = windowed.sum(:telnyx_cost_usd).to_f
-      @total_moonshot = windowed.sum(:moonshot_cost_usd).to_f
+      @total_telnyx   = windowed.sum(:telnyx_cost_usd).to_f + erased_in_window.sum(&:telnyx)
+      @total_moonshot = windowed.sum(:moonshot_cost_usd).to_f + erased_in_window.sum(&:moonshot)
       @total          = @total_telnyx + @total_moonshot
-      @call_count     = windowed.count
+      @call_count     = windowed.count + erased_in_window.size
       @avg_per_call   = @call_count.zero? ? 0.0 : @total / @call_count
 
       # Month-to-date spend (calendar month in the tenant's zone), independent of
       # the selected window — the figure that maps to a monthly budget (P3-9).
-      month_start = Time.use_zone(tz) { Time.current.beginning_of_month }
-      @mtd_total  = scope.where(created_at: month_start..).sum(Arel.sql(Call::TOTAL_COST_SQL)).to_f
+      @mtd_total  = scope.where(created_at: month_start..).sum(Arel.sql(Call::TOTAL_COST_SQL)).to_f +
+                    erased.select { |entry| entry.at >= month_start }.sum(&:total)
 
       @chart_data = [
         { name: "Telnyx",
-          data: day_labels(windowed.group_by_day(:created_at, last: @period_days, time_zone: tz)
-                                   .sum(:telnyx_cost_usd)) },
+          data: day_labels(add_by_day(windowed.group_by_day(:created_at, last: @period_days, time_zone: tz)
+                                              .sum(:telnyx_cost_usd), erased_in_window, tz, &:telnyx)) },
         { name: "OpenRouter",
-          data: day_labels(windowed.group_by_day(:created_at, last: @period_days, time_zone: tz)
-                                   .sum(:moonshot_cost_usd)) }
+          data: day_labels(add_by_day(windowed.group_by_day(:created_at, last: @period_days, time_zone: tz)
+                                              .sum(:moonshot_cost_usd), erased_in_window, tz, &:moonshot)) }
       ]
 
       @heatmap = windowed
@@ -54,14 +57,27 @@ module Admin
         per_tenant = Call.where("created_at > ?", window)
                          .group(:tenant_id)
                          .pluck(:tenant_id, Call.total_cost_sum_sql, Arel.sql("COUNT(*)"))
-        tenants_by_id = Tenant.where(id: per_tenant.map(&:first)).index_by(&:id)
-        @per_tenant = per_tenant.map { |tid, total, count|
-          { tenant: tenants_by_id[tid], total: total.to_f, count: count }
+        all_erased = ErasedCallCosts.since(window).map { |entry| [ entry.tenant_id, entry.total, 1 ] }
+        per_tenant = (per_tenant + all_erased).group_by(&:first)
+        tenants_by_id = Tenant.where(id: per_tenant.keys).index_by(&:id)
+        @per_tenant = per_tenant.map { |tid, rows|
+          { tenant: tenants_by_id[tid], total: rows.sum { |row| row[1].to_f }, count: rows.sum(&:last) }
         }.sort_by { |row| -row[:total] }
       end
     end
 
     private
+
+    # The chart covers whole days, `last` of them; an entry outside is left out.
+    def add_by_day(sums, erased, zone)
+      erased.each do |entry|
+        day = entry.at.in_time_zone(zone).to_date
+        sums[day] = sums[day].to_f + yield(entry) if sums.key?(day)
+      end
+      sums
+    end
+
+    def all_tenants? = super_admin? && params[:tenant_id].blank?
 
     # Chart.js prints English month names for date keys, whatever the locale.
     def day_labels(sums)
@@ -72,7 +88,7 @@ module Admin
     # Super-admin with ?tenant_id: that tenant's calls only.
     # Regular tenant: their own calls only.
     def resolve_scope
-      if super_admin? && params[:tenant_id].blank?
+      if all_tenants?
         [ t("admin.costs.index.all_tenants"), Call.all ]
       else
         tenant = viewing_tenant

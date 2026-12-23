@@ -22,6 +22,16 @@ class ClassifierFeedbackTest < ActiveSupport::TestCase
     assert_includes hint, "legit 1"
   end
 
+  test "a call rejected by the burst limit is no earlier spam verdict" do
+    @contact.calls.create!(tenant: @tenant, call_sid: "cf-burst", from_number: @contact.phone, status: :spam,
+                           ai_classification_source: "rate_limit")
+    assert_nil ClassifierFeedback.for(tenant: @tenant, contact: @contact).contact_hint
+
+    @contact.calls.create!(tenant: @tenant, call_sid: "cf-llm", from_number: @contact.phone, status: :spam,
+                           ai_classification_source: "llm")
+    assert_includes ClassifierFeedback.for(tenant: @tenant, contact: @contact).contact_hint, "spam 1"
+  end
+
   test "examples are built from operator-corrected calls with transcripts, capped at MAX_EXAMPLES" do
     (ClassifierFeedback::MAX_EXAMPLES + 2).times do |i|
       call = @tenant.calls.create!(call_sid: "cf-ex-#{i}", from_number: "+39300000#{i}",

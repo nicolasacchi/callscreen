@@ -89,6 +89,40 @@ class CleanupRecordingsJobTest < ActiveJob::TestCase
     assert_equal meta, fresh_call.reload.external_lookup_meta
   end
 
+  test "a kept call keeps its audio and transcripts until its owner stops keeping it" do
+    path = StoragePaths::RECORDINGS.join("kept-cleanup-test.wav")
+    File.binwrite(path, "wav")
+    File.utime(60.days.ago.to_time, 60.days.ago.to_time, path)
+    call = @tenant.calls.create!(
+      call_sid: "kept-cleanup-test", from_number: "+393339999991", status: :completed,
+      recording_local_path: path.to_s, screening_transcript: "Sono la nonna", voicemail_transcript: "Sono la nonna",
+      ai_classification: { "summary" => "Saluta" }, external_lookup_meta: { "name" => "Nonna" },
+      created_at: 60.days.ago, kept_at: 59.days.ago
+    )
+    before = call.reload.attributes
+
+    CleanupRecordingsJob.new.perform
+    assert_equal before, call.reload.attributes
+    assert path.exist?
+
+    call.update!(kept_at: nil)
+    CleanupRecordingsJob.new.perform
+    refute path.exist?
+    assert_equal [ nil, nil, nil, nil ],
+                 call.reload.values_at(:recording_local_path, :screening_transcript, :voicemail_transcript, :ai_classification)
+  end
+
+  test "the announced day is that of the first nightly run past the limit" do
+    travel_to Time.utc(2026, 1, 20, 12) do
+      day = ->(created_at) { CleanupRecordingsJob.deletion_date(Call.new(created_at: created_at), "auto_delete_days") }
+      assert_equal Date.new(2026, 2, 10), day.(Time.utc(2026, 1, 10, 12))
+      # 02:30 in Rome: the run at three o'clock of the same night finds it.
+      assert_equal Date.new(2026, 2, 9), day.(Time.utc(2026, 1, 10, 1, 30))
+      # Long past the limit, because it was kept until now.
+      assert_equal Date.new(2026, 1, 21), day.(Time.utc(2025, 6, 1))
+    end
+  end
+
   test "cost columns survive transcript nullification" do
     Setting.set("auto_delete_transcripts_days", "30")
 

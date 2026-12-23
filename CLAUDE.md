@@ -47,6 +47,7 @@ Migrations run automatically on container start via `bin/docker-entrypoint`.
 | Day-of-week slot resolver | `app/services/day_of_week_slot.rb` |
 | Caller language resolution | `app/services/language_resolver.rb` |
 | Whisper client | `app/services/whisper_client.rb` |
+| Transcription after a Whisper outage | `app/jobs/late_transcription_job.rb` |
 | LLM classifier, daily test, credit | `app/services/spam_classifier.rb`, `app/jobs/classifier_canary_job.rb`, `app/services/open_router_credit.rb` |
 | Push while the phone rings / after the call | `app/services/ring_notifier.rb` / `app/jobs/notify_job.rb` |
 | Push texts, caller number description, buttons | `app/services/call_push_text.rb`, `caller_number_info.rb`, `ntfy_call_buttons.rb`, `config/locales/pushes.{it,en}.yml` |
@@ -229,6 +230,21 @@ what a caller hears once `CallPolicy` decides spam:
 The cloned voice (`_t<id>`) is never played to spammers — a spammer
 must not walk away with a sample of the operator's voice.
 
+## Transcription
+
+`WhisperClient.transcribe_call` tells Whisper the language (`LanguageResolver`),
+except for foreign numbers: there it listens, and what it heard goes to
+`Call#detected_language` (nil when told, or not credible). Greetings stay in
+Italian or English. Without a language the sidecar fails on silence, so an error
+answer is followed by a second request that names the language. Both share one
+time budget (`TIME_BUDGET`, 120 s).
+
+`LateTranscriptionJob` (every 15 min, `:rendering`) takes calls of the last
+3 days whose transcripts are NULL ("" means nobody spoke): 5 per run, 3 tries per
+call, counted in `routing["late_transcription_tries"]`. Within 6 hours of the call
+it clears `notified_at`, so `NotifyJob` pushes once more. The words of callers who
+were not screened are never sent to OpenRouter.
+
 ## Classifier
 
 `SpamClassifier` tries `OPENROUTER_MODEL`, then `OPENROUTER_FALLBACK_MODELS`
@@ -251,6 +267,16 @@ a day (credit: a week), not every hour. Alerts go to `ENV["NTFY_URL"]` only.
 - `NotifyJob` sends every push after a call, once (`notified_at` claim). None
   goes out for blocked numbers, answered calls, or a caller who gave up while
   it rang, unless the ring push had failed.
+- `RepeatedCalls`: unanswered calls from one number within 10 min are `high` at
+  the 2nd, 4th and 8th, else `low` (a first message keeps its priority). Not for
+  withheld numbers or sure spam (rule, block, confidence from 0.8, 3 reports on
+  the shared list); an unsure verdict can still be `high` by day. The burst limit
+  (`rate_limit`) is no spam verdict.
+- In `quiet` mode other pushes go out as `low` (no sound), unless the contact,
+  their group or the whitelist lets the caller through, or they keep calling
+  (`RepeatedCalls`). Always `low` then: a spam verdict, however unsure, or a
+  report on the shared list about a stranger; the push about a late transcript;
+  the evening reminder and the digest. `ntfy_priority` wins.
 - `WeeklyDigestJob` (Sunday 18:30) queues one `OwnerDigestJob` per tenant. Only
   the default tenant gets it through `ENV["NTFY_URL"]`.
 

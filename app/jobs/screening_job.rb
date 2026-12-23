@@ -49,15 +49,14 @@ class ScreeningJob < ApplicationJob
     tenant = call.tenant
 
     local_path = RecordingDownloader.fetch(call)
-    # Pass the same language the screener used to greet the caller so
-    # Whisper hints work right (Italian-vs-English).
-    lang = caller_language(call)
-    transcript = WhisperClient.new(local_path, language: lang).transcribe.to_s.strip
+    heard = WhisperClient.transcribe_call(call, local_path)
+    transcript = heard.text
 
     call.update!(
       recording_local_path: local_path,
       screening_transcript: transcript,
-      voicemail_transcript: transcript
+      voicemail_transcript: transcript,
+      detected_language: heard.language
     )
 
     if transcript.blank?
@@ -78,19 +77,11 @@ class ScreeningJob < ApplicationJob
       return
     end
 
-    sensitivity = tenant.spam_sensitivity || Setting.get("spam_sensitivity").to_f
-    # Feed the classifier this tenant's operator corrections (few-shot) + a
-    # per-caller history hint, so manual feedback compounds (P2-2).
-    feedback = ClassifierFeedback.for(tenant: tenant, contact: call.contact)
-    hints = [ railsdav_identity_hint(call), feedback.contact_hint, attestation_hint(call) ].compact.join(" ")
-    result = SpamClassifier.new(transcript, from_number: call.from_number,
-                                sensitivity: sensitivity,
-                                examples: feedback.examples,
-                                contact_hint: hints.presence).classify
+    result = CallClassification.for(call, transcript)
 
     case result["classification"]
     when "spam"
-      if result["confidence"].to_f >= sensitivity
+      if result["confidence"].to_f >= CallClassification.sensitivity(tenant)
         finalize(call, status: :spam, ai_classification: result, source: "llm")
       else
         finalize(call, status: :uncertain, ai_classification: result, source: "llm")
@@ -123,62 +114,15 @@ class ScreeningJob < ApplicationJob
   # handle_playback_or_speak_ended.
   def finalize(call, status:, ai_classification: nil, source: nil)
     attrs = { status: status }
-    if ai_classification
-      tokens_in  = ai_classification["tokens_in"]
-      tokens_out = ai_classification["tokens_out"]
-      attrs[:ai_classification] = ai_classification.except("tokens_in", "tokens_out")
-      attrs[:ai_classification_source] = source if source
-      if source == "llm"
-        attrs[:moonshot_tokens_in]  = tokens_in
-        attrs[:moonshot_tokens_out] = tokens_out
-        attrs[:moonshot_cost_usd]   = Pricing.moonshot_usd(tokens_in, tokens_out)
-      elsif source.present?
-        attrs[:moonshot_cost_usd] = 0.0
-      end
+    if source == "llm"
+      attrs.merge!(CallClassification.attributes(ai_classification))
+    elsif ai_classification
+      attrs.merge!(ai_classification: ai_classification, ai_classification_source: source, moonshot_cost_usd: 0.0)
     end
     call.update!(attrs)
     # Before the push, which tells the owner about the block.
     auto_blacklist_if_pattern_match(call) if status == :spam
     NotifyJob.perform_later(call.id)
-  end
-
-  def caller_language(call)
-    LanguageResolver.for(call)
-  end
-
-  # Soft anti-spoofing hint from STIR/SHAKEN attestation (P2-5). Never a hard
-  # block — carrier-forwarded calls (the common path here) strip attestation.
-  # Soft legitimacy context from the operator's address book (railsdav snapshot
-  # persisted at call.initiated): a caller the operator has SAVED — especially
-  # one filed into groups — is much less likely to be spam. We pass the FACT +
-  # group count, never the raw group names, since contact_hint lands in the
-  # trusted system prompt (raw vCard CATEGORIES there would be an injection
-  # surface). Only fires for a matched contact; policy=allow already bypasses
-  # screening upstream, so this only colours the borderline policy=screen ones.
-  # An auto-captured caller (origin=caller) was never saved by the operator —
-  # railsdav created it from the caller's own claim — so it earns no hint. A
-  # family match carries no contact_id (another user's ids are not exposed) and
-  # gets its own, weaker, wording.
-  def railsdav_identity_hint(call)
-    meta = call.external_lookup_meta
-    return nil unless meta.is_a?(Hash)
-    return nil if meta["origin"] == "caller"
-    return "Contesto: il numero è nella rubrica di un familiare dell'operatore." if call.family_contact?
-    return nil unless meta["contact_id"].present?
-    groups = Array(meta["groups"]).reject(&:blank?)
-    note = "Contesto: il numero è tra i contatti salvati in rubrica dall'operatore"
-    note += " (#{groups.size} gruppo/i)" if groups.any?
-    "#{note}."
-  end
-
-  def attestation_hint(call)
-    att = call.attestation.to_s.strip
-    return nil if att.blank?
-    if att.casecmp("A").zero? || att.downcase.include?("passed")
-      "Caller ID attestation: #{att} (carrier-verified — spoofing unlikely)."
-    else
-      "Caller ID attestation: #{att} (NOT fully verified — the number may be spoofed)."
-    end
   end
 
   def auto_blacklist_if_pattern_match(call)

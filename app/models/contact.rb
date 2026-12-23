@@ -40,7 +40,8 @@ class Contact < ApplicationRecord
   end
 
   # Spam-classified calls from this contact within `within` (default 7 days).
-  # Used by the auto-blacklist heuristic.
+  # Calls over the burst limit included: it only decides which voice they hear
+  # (VoiceSelector). Verdicts about the caller: ClassifierFeedback.spam_verdicts.
   def recent_spam_count(within: 7.days)
     calls.where(created_at: within.ago.., status: :spam).count
   end

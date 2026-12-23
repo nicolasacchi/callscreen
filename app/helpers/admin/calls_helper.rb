@@ -16,8 +16,11 @@ module Admin
       t("admin.call_status.#{status}")
     end
 
-    def call_status_badge(status)
-      tag.span(call_status_label(status), class: "badge badge-#{status}")
+    # A call rejected for coming too often is stored as spam, but nobody said so.
+    def call_status_badge(call)
+      return tag.span(call_status_label(call.status), class: "badge badge-#{call.status}") unless RepeatedCalls.only_too_frequent?(call)
+      # Withheld callers are not one insistent person.
+      tag.span(t("admin.calls.#{call.listable_number? ? "too_frequent" : "too_many_withheld"}"), class: "badge badge-uncertain")
     end
   end
 end

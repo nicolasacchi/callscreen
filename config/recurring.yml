@@ -60,6 +60,19 @@ production:
     queue: rendering
     schedule: "20 9 * * * Europe/Rome"
 
+  # Transcribes recordings whose transcription failed while Whisper was down.
+  late_transcription:
+    class: LateTranscriptionJob
+    queue: rendering
+    schedule: every 15 minutes
+
+  # Who is still waiting to be called back, once a day at the hour each owner
+  # chose in their own time zone.
+  follow_up_reminder:
+    class: FollowUpReminderJob
+    queue: notifications
+    schedule: every hour at minute 0
+
   # Summary of the week, one OwnerDigestJob per owner.
   weekly_digest:
     class: WeeklyDigestJob

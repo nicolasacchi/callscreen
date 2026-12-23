@@ -78,7 +78,7 @@ class Tenant < ApplicationRecord
             numericality: { only_integer: true, greater_than_or_equal_to: 1, less_than_or_equal_to: 365, allow_nil: true }
 
   validates :call_mode, inclusion: { in: CALL_MODES }
-  validates :quiet_from_hour, :quiet_to_hour,
+  validates :quiet_from_hour, :quiet_to_hour, :follow_up_hour,
             numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 23, allow_nil: true }
   validate :quiet_hours_complete
 
@@ -215,6 +215,9 @@ class Tenant < ApplicationRecord
       hour >= quiet_from_hour || hour < quiet_to_hour
     end
   end
+
+  # What the owner's clock shows.
+  def local_time(at = Time.current) = at.in_time_zone(local_zone)
 
   # The next time the owner's clock strikes this hour.
   def next_local_hour(hour, after: Time.current)

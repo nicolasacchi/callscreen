@@ -25,6 +25,19 @@ class ClassifierFeedback
     "mark_legit" => "legit", "whitelist_number" => "legit"
   }.freeze
 
+  # A call over the burst limit is stored as spam, but nobody judged the caller:
+  # somebody redialling in an emergency must not become more suspicious by it.
+  BURST_LIMIT_SOURCE = "rate_limit"
+
+  def self.spam_verdict?(call)
+    call.spam? && call.ai_classification_source != BURST_LIMIT_SOURCE
+  end
+
+  # The same for a relation. IS NOT, unlike <>, keeps the calls without a source.
+  def self.spam_verdicts(calls)
+    calls.where(status: :spam).where("calls.ai_classification_source IS NOT ?", BURST_LIMIT_SOURCE)
+  end
+
   def initialize(tenant:, contact:)
     @tenant  = tenant
     @contact = contact
@@ -42,7 +55,7 @@ class ClassifierFeedback
     return nil unless @contact
     # A withheld number is one contact shared by unrelated callers.
     return nil unless PhoneNumberNormalizer.e164(@contact.phone)
-    spam  = @contact.calls.where(status: :spam).count
+    spam  = self.class.spam_verdicts(@contact.calls).count
     legit = @contact.calls.where(status: :legit).count
     return nil if spam.zero? && legit.zero?
     "Earlier verdicts for this number (#{@contact.phone}), by the AI or the operator: spam #{spam}×, legit #{legit}×."

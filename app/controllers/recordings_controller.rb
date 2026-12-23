@@ -25,10 +25,18 @@ class RecordingsController < ApplicationController
     end
     return head :not_found unless path.exist?
 
-    send_file path, type: "audio/wav", disposition: :inline
+    return send_file(path, type: "audio/wav", disposition: :inline) unless params[:download] == "1"
+    send_file path, type: "audio/wav", disposition: "attachment", filename: download_name(call)
   end
 
   private
+
+  # Tells the calls apart by their time. No number: the file is made to be passed on.
+  def download_name(call)
+    locale = current_tenant.admin_locale.presence || I18n.default_locale
+    time = call.created_at.in_time_zone(call.tenant.time_zone.presence || "Europe/Rome")
+    "#{I18n.t("admin.calls.show.file_name", locale: locale)}-#{time.strftime("%Y-%m-%d-%H%M")}.wav"
+  end
 
   def current_tenant
     @current_tenant ||= warden.user(:tenant)

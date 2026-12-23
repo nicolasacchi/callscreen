@@ -52,6 +52,7 @@ module Admin
         :tod_night_hour,
         :quiet_from_hour,
         :quiet_to_hour,
+        :follow_up_hour,
         :voice_clone_active,
         :voice_rotation_enabled,
         voice_rotation_voices: []

@@ -46,17 +46,23 @@ class ScreeningJobTest < ActiveJob::TestCase
     assert_match(/name="language"\r?\n\r?\nit\b/m, captured)
   end
 
-  test "Non-Italian caller → Whisper called with language=en" do
+  test "foreign number → Whisper listens for the language, and the summary is asked for in the owner's" do
     captured = nil
     stub_request(:post, %r{faster-whisper.test:8000/v1/audio/transcriptions})
       .with { |req| captured = req.body.to_s; true }
-      .to_return(status: 200, body: { text: "hello" }.to_json)
+      .to_return(status: 200, body: { text: "Bonjour, je suis Marie", language: "fr" }.to_json)
     stub_moonshot("legit", 0.9, "ok")
-    @call.update!(from_number: "+14155551234")
+    @tenant.update!(admin_locale: "it")
+    @call.update!(from_number: "+33612345678")
 
     ScreeningJob.new.perform(@call.id)
 
-    assert_match(/name="language"\r?\n\r?\nen\b/m, captured)
+    assert_no_match(/name="language"/, captured)
+    assert_equal [ "Bonjour, je suis Marie", "fr", "francese" ],
+                 [ @call.reload.screening_transcript, @call.detected_language, @call.spoken_language_name ]
+    assert_requested :post, SpamClassifier::ENDPOINT do |req|
+      JSON.parse(req.body)["messages"].first["content"].include?("always in Italian, like")
+    end
   end
 
   test "auto_detect_language=false pins Whisper to tenant.greeting_language" do

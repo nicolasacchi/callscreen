@@ -1,4 +1,5 @@
 class Call < ApplicationRecord
+  include CallFollowUp
   belongs_to :tenant
   belongs_to :contact, optional: true, counter_cache: true
 
@@ -44,6 +45,7 @@ class Call < ApplicationRecord
   # (ring/voicemail/screen/spam), "basis", "group", "mode", "ring_skip" (why the
   # phone was not rung), "ring" (ringing/answered/no_answer) and "ring_push"
   # ("failed" when the push that says who is calling did not go out).
+  # "late_transcription_tries" is added after the call by LateTranscriptionJob.
   serialize :routing, coder: JSON
 
   validates :flow_state, inclusion: { in: FLOW_STATES }
@@ -65,12 +67,19 @@ class Call < ApplicationRecord
     ai_classification&.dig("reason")
   end
 
+  # The assistant, a list or a rule judged the caller. Reaching the burst limit is
+  # no judgement, and neither is an assistant that gave no answer.
+  def verdict?
+    ai_classification.present? && !ai_classification["error"] &&
+      ai_classification_source != ClassifierFeedback::BURST_LIMIT_SOURCE
+  end
+
   # One-line operator-facing TL;DR of the voicemail (Italian), produced by the
   # classifier (P2-3). Nil for calls classified before this existed or by a
-  # non-LLM source.
+  # non-LLM source, or when the model answered with something else than text.
   def ai_summary
     s = ai_classification&.dig("summary")
-    s.presence
+    s.presence if s.is_a?(String)
   end
 
   def ai_confidence
@@ -105,6 +114,23 @@ class Call < ApplicationRecord
   def ring_result         = routing&.dig("ring")
   def ring_push_failed?   = routing&.dig("ring_push") == "failed"
 
+  # --- transcription ---
+  # How often LateTranscriptionJob has tried this call.
+  def late_transcription_tries = routing&.dig("late_transcription_tries").to_i
+
+  # The words arrived later than the first push, because Whisper was down.
+  def late_transcript?
+    late_transcription_tries.positive? && (screening_transcript.presence || voicemail_transcript).present?
+  end
+
+  # "francese": what the caller spoke, in the owner's words. nil when Whisper was
+  # told the language, or when it is the owner's own.
+  def spoken_language_name
+    locale = tenant.admin_locale
+    return if detected_language.blank? || detected_language == locale
+    I18n.t(detected_language, scope: :languages, locale: locale, default: nil)
+  end
+
   # A result means the phone was rung, also when the transfer command had looked
   # refused and the call was already on its way to voicemail.
   def routing_with_ring(result) = (routing || {}).merge("disposition" => "ring", "ring" => result)
@@ -124,6 +150,13 @@ class Call < ApplicationRecord
   # Telnyx link behind recording_url has long expired.
   def recording_expired?
     recording_local_path.blank? && created_at < Setting.recording_retention.ago
+  end
+
+  # The jobs gave up on the audio of a message, and the owner was told so. Until
+  # that push a "completed" call may still be waiting for its download.
+  def recording_lost?
+    return false if recording_local_path.present?
+    failed? || (completed? && notified_at.present? && [ screening_transcript, voicemail_transcript ].all?(&:blank?))
   end
 
   # What the caller said about themselves, as extracted by the classifier.

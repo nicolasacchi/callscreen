@@ -22,6 +22,26 @@ module Admin
       @call_policy = CurrentCallPolicy.for(tenant: viewing_tenant, phone: @call.from_number)
     end
 
+    # Callers who left a message and still wait for the owner.
+    def to_call_back
+      @entries = viewing_tenant.calls.follow_up_entries
+      # The call just settled here, for the undo button.
+      @done = viewing_tenant.calls.where.not(handled_at: nil).find_by(id: params[:done]) if params[:done].present?
+    end
+
+    def handled
+      call = viewing_tenant.calls.find(params[:id])
+      undo = params[:undo] == "1"
+      undo ? call.reopen! : call.handle!
+      audit(undo ? "reopen_call" : "handle_call", call, from: call.from_number)
+
+      if params[:list] == "1"
+        redirect_to to_call_back_admin_calls_path(done: (call.id unless undo))
+      else
+        redirect_to admin_call_path(call), notice: t(undo ? "follow_up.reopened" : "follow_up.marked_handled")
+      end
+    end
+
     def mark_spam
       call = viewing_tenant.calls.find(params[:id])
       call.update!(status: :spam)
@@ -32,9 +52,8 @@ module Admin
 
     def mark_legit
       call = viewing_tenant.calls.find(params[:id])
-      call.update!(status: :legit)
-      audit("mark_legit", call, from: call.from_number)
-      redirect_to admin_call_path(call), notice: t("admin.calls.flash.marked_legit")
+      message = NotSpam.call(call, actor: current_tenant) ? { notice: "marked_legit" } : { alert: "still_blocked" }
+      redirect_to admin_call_path(call), **message.transform_values { |key| t("admin.calls.flash.#{key}") }
     end
 
     def call_policy
@@ -42,6 +61,29 @@ module Admin
       result = set_call_policy(call.from_number)
       record_verdict(call, result.contact) if result.ok?
       redirect_to admin_call_path(call), **call_policy_flash(result)
+    end
+
+    # CleanupRecordingsJob leaves the call alone while kept_at is set.
+    def keep
+      call = viewing_tenant.calls.find(params[:id])
+      if params[:undo].present?
+        call.update!(kept_at: nil)
+        audit("unkeep_call", call)
+        redirect_to admin_call_path(call), notice: t("admin.calls.flash.unkept")
+      else
+        call.update!(kept_at: call.kept_at || Time.current)
+        audit("keep_call", call)
+        redirect_to admin_call_path(call), notice: t("admin.calls.flash.kept")
+      end
+    end
+
+    def destroy
+      call = viewing_tenant.calls.find(params[:id])
+      if CallEraser.call(call, actor: current_tenant)
+        redirect_to admin_calls_path, status: :see_other, notice: t("admin.calls.flash.deleted")
+      else
+        redirect_to admin_call_path(call), status: :see_other, alert: t("admin.calls.flash.in_progress")
+      end
     end
 
     private

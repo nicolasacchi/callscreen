@@ -1,5 +1,6 @@
 # The buttons under a push about a call. ntfy shows at most three.
 class NtfyCallButtons
+  MAX = 3
   # Who refused the call, when it was a list or a rule of numbers: they would
   # refuse the next one too, unless the number is let through.
   NUMBER_LIST_SOURCES = %w[spam_db_global rule].freeze
@@ -17,11 +18,12 @@ class NtfyCallButtons
 
   def after_call
     return [] if @call.from_number.blank?
-    return spam_buttons if @call.spam?
-    # All withheld callers share one contact: there is nobody to call back, and
-    # letting one through would let them all through.
-    return [ mark_spam ] unless @call.listable_number?
-    @text.known_caller? ? known_caller_buttons : [ call_back, policy("allow"), mark_spam ]
+    # Rejected only for calling too often: nobody said it was spam.
+    return spam_buttons if @call.spam? && !@text.only_too_frequent?
+    buttons = caller_buttons
+    # The list to call back has it too, so it gives way to all the others.
+    buttons << post(:handled, "handled", "handled") if buttons.size < MAX && @call.to_follow_up?
+    buttons
   end
 
   def while_ringing
@@ -30,6 +32,13 @@ class NtfyCallButtons
   end
 
   private
+
+  def caller_buttons
+    # All withheld callers share one contact: there is nobody to call back, and
+    # letting one through would let them all through.
+    return [ mark_spam ] unless @call.listable_number?
+    @text.known_caller? ? known_caller_buttons : [ call_back, policy("allow"), mark_spam ]
+  end
 
   def spam_buttons
     buttons = [ post(:not_spam, "not_spam", "not_spam") ]

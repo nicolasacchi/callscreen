@@ -67,6 +67,32 @@ class NtfyCallButtonsTest < ActiveSupport::TestCase
     assert_equal [ "Non è spam" ], buttons_for(from_number: "anonymous", status: :spam).map { |b| b[:label] }
   end
 
+  test "a withheld caller's message can be settled, since there is room for the button" do
+    message = { from_number: "anonymous", recording_url: "https://example.com/1.wav" }
+
+    buttons = buttons_for(**message, status: :legit, screening_transcript: "Sono la dottoressa")
+    assert_equal [ "Spam", "Fatto" ], buttons.map { |b| b[:label] }
+    assert_action buttons.last, "/handled", "handled"
+
+    assert_equal [ "Spam" ], buttons_for(**message, status: :unknown, voicemail_transcript: "").map { |b| b[:label] }
+  end
+
+  test "a caller rejected only for calling too often is treated like any other caller, not like spam" do
+    Call.delete_all
+    rejected = { status: :spam, ai_classification_source: "rate_limit" }
+
+    assert_equal [ "Richiama", "Fallo passare", "Spam" ], buttons_for(**rejected).map { |b| b[:label] }
+    assert_equal [ "Spam" ], buttons_for(**rejected, from_number: "anonymous").map { |b| b[:label] }
+
+    buttons_for(status: :spam, ai_classification_source: "llm", created_at: 1.minute.ago)
+    assert_equal "Non è spam", buttons_for(**rejected).first[:label]
+  end
+
+  test "with a number to call back the three places stay as they are" do
+    buttons = buttons_for(status: :legit, recording_url: "https://example.com/1.wav")
+    assert_equal [ "Richiama", "Fallo passare", "Spam" ], buttons.map { |b| b[:label] }
+  end
+
   test "labels follow the owner's language" do
     @tenant.update!(admin_locale: "en")
     assert_equal [ "Call back", "Let through", "Spam" ], buttons_for(status: :legit).map { |b| b[:label] }

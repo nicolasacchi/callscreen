@@ -34,6 +34,14 @@ class TranscribeRecordingJobTest < ActiveJob::TestCase
     FileUtils.rm_f(expected_path) if defined?(expected_path) && expected_path
   end
 
+  test "a message in another language is announced with the language" do
+    @call.update!(from_number: "+33612345678", routing: { "disposition" => "voicemail", "basis" => "contact" })
+    push = transcribe("Bonjour, c'est Marie", language: "fr")
+
+    assert_equal "fr", @call.reload.detected_language
+    assert_includes push_lines(push), "In francese: «Bonjour, c'est Marie»"
+  end
+
   test "rejects untrusted recording URL host (SSRF guard)" do
     @call.update!(recording_url: "https://attacker.example.com/leak")
     stub_request(:post, @ntfy_url).to_return(status: 200, body: "")
@@ -276,9 +284,9 @@ class TranscribeRecordingJobTest < ActiveJob::TestCase
   private
 
   # Runs the job on a recording that says `text` and returns its push.
-  def transcribe(text)
+  def transcribe(text, language: nil)
     stub_request(:get, @call.recording_url).to_return(status: 200, body: "FAKE_WAV")
-    stub_request(:post, @whisper_url).to_return(status: 200, body: { text: text }.to_json)
+    stub_request(:post, @whisper_url).to_return(status: 200, body: { text: text, language: language }.compact.to_json)
     pushes = capture_pushes
     perform_enqueued_jobs { TranscribeRecordingJob.perform_later(@call.id) }
     pushes.sole

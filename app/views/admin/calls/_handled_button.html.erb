@@ -1,0 +1,8 @@
+<%# Locals: call; list: true on the page "to call back", which then opens again. Renders nothing for a call that needs no answer. %>
+<% list = local_assigns[:list] %>
+<% if list || call.to_follow_up? %>
+  <%= button_to t("follow_up.handled"), handled_admin_call_path(call), params: { list: (1 if list) }.compact, class: "btn",
+                aria: { label: (t("follow_up.handled_name", name: follow_up_name(call)) if list) } %>
+<% elsif call.reopenable? %>
+  <%= button_to t("follow_up.reopen"), handled_admin_call_path(call), params: { undo: 1 }, class: "btn" %>
+<% end %>

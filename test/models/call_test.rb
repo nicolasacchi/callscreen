@@ -98,6 +98,16 @@ class CallTest < ActiveSupport::TestCase
     assert_not saved.call(nil)
   end
 
+  test "spoken_language_name is in the owner's language, and nil for their own or an unknown one" do
+    owner = tenants(:default)
+    name = ->(language) { Call.new(tenant: owner, detected_language: language).spoken_language_name }
+
+    owner.admin_locale = "it"
+    assert_equal [ "francese", "inglese", nil, nil ], [ "fr", "en", "it", nil ].map(&name)
+    owner.admin_locale = "en"
+    assert_equal [ "French", nil, "Italian" ], [ "fr", "en", "it" ].map(&name)
+  end
+
   test "a blank declared name or organisation reads as nil" do
     call = Call.new(ai_classification: { "caller_name" => "", "caller_org" => nil })
     assert_nil call.declared_caller_name

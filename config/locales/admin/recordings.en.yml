@@ -6,4 +6,4 @@ en:
       tenant_filter_label: "Filter recordings by tenant"
       detail: "Detail"
       player_label: "Recording of %{caller}, %{time}"
-      streamed: "Streamed from Telnyx on first play."
+      streamed: "The first time, it may take a few seconds before it plays."

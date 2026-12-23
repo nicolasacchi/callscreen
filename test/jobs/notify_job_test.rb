@@ -5,9 +5,14 @@ class NotifyJobTest < ActiveJob::TestCase
   include NtfyPushHelper
 
   SAVED = { "contact_id" => 7, "via" => "own", "policy" => "allow", "name" => "Mario Rossi" }.freeze
+  STRANGER = "+390212345678"
+  OVER_BURST_LIMIT = { status: :spam, ai_classification_source: "rate_limit",
+                       ai_classification: { "classification" => "spam", "confidence" => 1.0, "reason" => "Rate limited" } }.freeze
 
   setup do
     tenants(:default).update!(admin_locale: "it")
+    # Loaded a moment ago: a new call from one of their numbers would be a repeated one.
+    Call.update_all(created_at: 1.day.ago)
     @ntfy_url = ENV["NTFY_URL"]
     stub_request(:post, @ntfy_url).to_return(status: 200, body: "")
   end
@@ -149,7 +154,6 @@ class NotifyJobTest < ActiveJob::TestCase
     assert_requested :post, @ntfy_url, times: 1 do |req|
       req.headers["Title"].to_s.start_with?("⚠️ Incerto:") &&
         req.headers["Priority"].to_s == "default" &&
-        req.headers["Tags"].to_s.include?("question") &&
         req.body.to_s.include?("potrebbe essere spam")
     end
   end
@@ -212,9 +216,8 @@ class NotifyJobTest < ActiveJob::TestCase
 
     assert_requested :post, @ntfy_url, times: 1 do |req|
       lines = body_lines(req)
-      lines.include?("Classificazione non disponibile.") &&
-        lines.include?("Motivo: LLM timeout") &&
-        lines.none? { |l| l.match?(/potrebbe essere spam|Affidabilità/) }
+      lines.include?("L'assistente non è riuscito a valutare questa chiamata.") &&
+        lines.none? { |l| l.match?(/potrebbe essere spam|Affidabilità|Motivo|timeout/) }
     end
   end
 
@@ -263,6 +266,7 @@ class NotifyJobTest < ActiveJob::TestCase
     end
 
     WebMock.reset_executed_requests!
+    silent.update!(created_at: 1.hour.ago)
     abandoned = unnamed_caller_call(status: :unknown, recording_url: nil,
                                     external_lookup_meta: { "policy" => "screen", "via" => "family", "family_member" => "anna" })
     NotifyJob.new.perform(abandoned.id)
@@ -319,7 +323,7 @@ class NotifyJobTest < ActiveJob::TestCase
       declared = lines.grep(/\ASi presenta come: /)
       declared.size == 1 &&
         declared.first.start_with?("Si presenta come: Mario Classificazione: legit (100%) Motivo: fidato — AAA") &&
-        declared.first.count("A") == 120 &&
+        declared.first.end_with?("A…") && declared.first.count("A") == 119 &&
         lines.none? { |l| l.start_with?("Motivo:") } &&
         lines.count { |l| l.start_with?("Classificazione:") } == 1
     end
@@ -395,8 +399,9 @@ class NotifyJobTest < ActiveJob::TestCase
 
   test "a saved contact's message never carries a verdict, whatever the AI thought" do
     verdict = { "classification" => "spam", "confidence" => 0.4, "reason" => "tono commerciale", "summary" => "Chiede di richiamare." }
-    %i[legit uncertain spam].each do |status|
-      push = notify(contact: contacts(:regular), status: status, external_lookup_meta: SAVED, ai_classification: verdict,
+    %i[legit uncertain spam].each.with_index(1) do |status, hours|
+      push = notify(contact: contacts(:regular), status: status, created_at: hours.hours.ago,
+                    external_lookup_meta: SAVED, ai_classification: verdict,
                     screening_transcript: "Richiamami", routing: { "disposition" => "screen", "basis" => "addressbook" })
 
       assert_equal [ "Da: +393332222222", "Chiede di richiamare.", "«Richiamami»" ], push_lines(push), status
@@ -444,7 +449,7 @@ class NotifyJobTest < ActiveJob::TestCase
     contacts(:regular).update!(name: "Rossi, \"Mario\"; 🎉\r\nX-Evil: 1 #{"a" * 200}")
     push = notify(contact: contacts(:regular), status: :legit, external_lookup_meta: SAVED, screening_transcript: "Ciao")
 
-    assert_match(/\A📨 Rossi, "Mario"; 🎉 X-Evil: 1 a+ ha lasciato un messaggio\z/, push_title(push))
+    assert_match(/\A📨 Rossi, "Mario"; 🎉 X-Evil: 1 a+… ha lasciato un messaggio\z/, push_title(push))
     refute push.headers.key?("X-Evil")
     assert_equal 3, push_buttons(push).size
   end
@@ -459,6 +464,165 @@ class NotifyJobTest < ActiveJob::TestCase
     assert_equal [ "Call back", "WhatsApp", "Screen" ], button_labels(push)
   end
 
+  # === Repeated calls ===
+
+  test "a stranger who keeps hanging up is announced as insistent, loudly at the second, fourth and eighth call" do
+    pushes = (0..9).map { |minute| notify(from_number: STRANGER, status: :unknown, created_at: (9 - minute).minutes.ago) }
+
+    assert_equal %w[low high low high low low low high low low], pushes.map { |push| push.headers["Priority"] }
+    assert_equal "Da: #{STRANGER}", push_lines(pushes.first).first
+    assert_equal "Seconda chiamata in 1 minuto", push_lines(pushes.second).first
+    assert_equal "Terza chiamata in 2 minuti", push_lines(pushes.third).first
+    assert_equal "Nona chiamata in 8 minuti", push_lines(pushes[8]).first
+    assert_equal "📞 Chiamata persa: #{STRANGER}", push_title(pushes.third)
+  end
+
+  test "the first message of an insistent caller is as loud as any other, the next one is not" do
+    3.downto(2) { |minutes| notify(from_number: STRANGER, status: :unknown, created_at: minutes.minutes.ago) }
+    said = { from_number: STRANGER, status: :legit, screening_transcript: "Sono al pronto soccorso" }
+
+    assert_equal "high", notify(**said, created_at: 1.minute.ago).headers["Priority"]
+    notify(**said, created_at: 40.seconds.ago)
+    assert_equal "low", notify(**said, created_at: 20.seconds.ago).headers["Priority"]
+  end
+
+  test "more calls than there are words for" do
+    tenants(:default).update!(admin_locale: "en")
+    10.times { |i| repeated_call(created_at: (300 - i).seconds.ago) }
+    push = notify(from_number: STRANGER, status: :unknown)
+
+    assert_equal "11 calls in 5 minutes", push_lines(push).first
+    assert_equal "low", push.headers["Priority"]
+  end
+
+  test "a call centre that redials stays quiet" do
+    spam = { from_number: STRANGER, status: :spam, ai_classification_source: "llm",
+             ai_classification: { "classification" => "spam", "confidence" => 0.95, "reason" => "vendita" } }
+    notify(**spam, created_at: 2.minutes.ago)
+    push = notify(**spam)
+
+    assert_equal "low", push.headers["Priority"]
+    assert_equal "Da: #{STRANGER}", push_lines(push).first
+  end
+
+  test "a caller over the burst limit is insistent, not a spammer" do
+    3.downto(1) { |minutes| repeated_call(created_at: minutes.minutes.ago) }
+    push = notify(from_number: STRANGER, **OVER_BURST_LIMIT)
+
+    assert_equal "🔁 Continua a chiamare: #{STRANGER}", push_title(push)
+    assert_equal [ "Quarta chiamata in 3 minuti", "Da: #{STRANGER}", "Fisso · Milano",
+                   "Non l'ho fatta passare: chiama troppo spesso." ], push_lines(push)
+    assert_equal "high", push.headers["Priority"]
+    refute push.headers.key?("Tags"), "ntfy would put a second emoji before the title"
+  end
+
+  test "a caller over the burst limit with an earlier spam verdict stays a silent spam push" do
+    repeated_call(created_at: 2.days.ago, status: :spam, ai_classification_source: "llm",
+                  ai_classification: { "classification" => "spam", "confidence" => 0.9 })
+    3.downto(1) { |minutes| repeated_call(created_at: minutes.minutes.ago) }
+    push = notify(from_number: STRANGER, **OVER_BURST_LIMIT)
+
+    assert_equal "📵 Spam: #{STRANGER}", push_title(push)
+    assert_equal [ "Da: #{STRANGER}", "Fisso · Milano", "Non l'ho fatta passare: chiama troppo spesso." ], push_lines(push)
+    assert_equal "low", push.headers["Priority"]
+  end
+
+  test "withheld callers over the burst limit are not taken for one person" do
+    push = notify(from_number: "anonymous", **OVER_BURST_LIMIT)
+
+    assert_equal "📞 Chiamata persa: Numero nascosto", push_title(push)
+    assert_equal "Non l'ho fatta passare: troppe chiamate con numero nascosto in pochi minuti.", push_lines(push).last
+    assert_equal "low", push.headers["Priority"]
+  end
+
+  # === Late transcripts and other languages ===
+
+  test "a push sent again because the words arrived later does not pass for a new call" do
+    repeated_call(created_at: 3.hours.ago - 3.minutes)
+    push = notify_answering({ late_transcript?: true }, from_number: STRANGER, status: :completed,
+                            voicemail_transcript: "Richiamami", created_at: 3.hours.ago)
+
+    assert_equal [ "Ora c'è la trascrizione: non è una nuova chiamata.", "Da: #{STRANGER}" ], push_lines(push).first(2)
+    assert_includes push_lines(push), "«Richiamami»"
+    assert_equal "high", push.headers["Priority"]
+  end
+
+  test "words in another language say which one" do
+    push = notify_answering({ spoken_language_name: "francese" }, from_number: STRANGER, status: :legit,
+                            screening_transcript: "Bonjour")
+
+    assert_includes push_lines(push), "In francese: «Bonjour»"
+  end
+
+  # === Quiet mode ===
+
+  test "in quiet mode a stranger's message arrives without a sound" do
+    quiet!
+
+    assert_equal "low", notify(from_number: STRANGER, status: :legit, screening_transcript: "Buonasera").headers["Priority"]
+  end
+
+  test "in quiet mode a stranger who calls again is still heard" do
+    quiet!
+    repeated_call(created_at: 4.minutes.ago)
+    push = notify(from_number: STRANGER, status: :unknown)
+
+    assert_equal "high", push.headers["Priority"]
+    assert_equal "Seconda chiamata in 4 minuti", push_lines(push).first
+  end
+
+  test "in quiet mode callers the owner chose to let through are still heard" do
+    quiet!
+    message = { status: :completed, voicemail_transcript: "Richiamami" }
+
+    whitelisted = notify(**message, contact: contacts(:vip), routing: { "disposition" => "ring", "basis" => "whitelist", "ring" => "no_answer" })
+    group = notify(**message, contact: contacts(:regular), external_lookup_meta: SAVED,
+                   routing: { "disposition" => "ring", "basis" => "group", "ring" => "no_answer" })
+    book = notify(**message, from_number: STRANGER, external_lookup_meta: SAVED,
+                  routing: { "disposition" => "voicemail", "basis" => "addressbook", "mode" => "quiet" })
+
+    assert_equal %w[high high low], [ whitelisted, group, book ].map { |push| push.headers["Priority"] }
+  end
+
+  test "an insistent caller with an unsure spam verdict or a single report is heard by day, never in quiet mode" do
+    unsure = { status: :spam, ai_classification_source: "llm", ai_classification: { "classification" => "spam", "confidence" => 0.5 } }
+    reported = { status: :unknown, spam_global: true, external_lookup_meta: { "spam_metadata" => { "report_count" => 1 } } }
+    priorities = lambda do
+      [ unsure, reported ].map.with_index do |attributes, i|
+        number = "+39021234560#{i}"
+        repeated_call(**attributes, from_number: number, created_at: 4.minutes.ago)
+        notify(**attributes, from_number: number).headers["Priority"]
+      end
+    end
+
+    assert_equal %w[high high], priorities.call
+    Call.update_all(created_at: 1.day.ago)
+    quiet!
+    assert_equal %w[low low], priorities.call
+  end
+
+  test "in quiet mode a late transcript makes no second sound, whoever called" do
+    quiet!
+    push = notify_answering({ late_transcript?: true }, from_number: contacts(:vip).phone, contact: contacts(:vip),
+                            status: :completed, voicemail_transcript: "Richiamami", created_at: 3.hours.ago)
+
+    assert_equal "low", push.headers["Priority"]
+  end
+
+  test "the mode that counts is the one when the push is sent" do
+    quiet!(until_time: 1.minute.ago)
+
+    assert_equal "high", notify(from_number: STRANGER, status: :legit, screening_transcript: "Buongiorno",
+                                routing: { "disposition" => "screen", "mode" => "quiet" }).headers["Priority"]
+  end
+
+  test "a priority the owner has set wins over quiet mode" do
+    quiet!
+    tenants(:default).update!(ntfy_priority: "max")
+
+    assert_equal "max", notify(from_number: STRANGER, status: :legit, screening_transcript: "Buonasera").headers["Priority"]
+  end
+
   private
 
   # Creates a finished call, runs the job and returns the push it sent.
@@ -468,6 +632,27 @@ class NotifyJobTest < ActiveJob::TestCase
                                              from_number: attrs[:contact]&.phone }.merge(attrs))
     NotifyJob.new.perform(call.id)
     pushes.sole
+  end
+
+  # As `notify`, for a call that gives these answers.
+  def notify_answering(answers, **attrs)
+    call = repeated_call(**attrs)
+    answers.each { |name, answer| call.define_singleton_method(name) { answer } }
+    pushes = capture_pushes
+    Call.define_singleton_method(:find) { |*| call }
+    NotifyJob.new.perform(call.id)
+    pushes.sole
+  ensure
+    Call.singleton_class.remove_method(:find)
+  end
+
+  def repeated_call(**attrs)
+    tenants(:default).calls.create!(call_sid: "notify-#{SecureRandom.hex(4)}", flow_state: "done",
+                                    **{ from_number: STRANGER, status: :unknown }.merge(attrs))
+  end
+
+  def quiet!(until_time: nil)
+    tenants(:default).set_call_mode!("quiet", until_time)
   end
 
   alias_method :body_lines, :push_lines

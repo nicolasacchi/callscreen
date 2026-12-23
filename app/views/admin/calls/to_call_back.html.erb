@@ -1,0 +1,43 @@
+<% content_for :title, t("follow_up.title") %>
+<h1><%= t("follow_up.title") %></h1>
+
+<% if @done %>
+  <div class="flash notice" role="status" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem;">
+    <span><%= t("follow_up.done", name: follow_up_name(@done)) %></span>
+    <%= button_to t("follow_up.undo"), handled_admin_call_path(@done), params: { undo: 1, list: 1 }, class: "btn" %>
+  </div>
+<% end %>
+
+<% if @entries.empty? %>
+  <div class="empty-state">
+    <p><strong><%= t("follow_up.empty") %></strong></p>
+    <p style="margin-top: 0.5rem;"><%= t("follow_up.empty_hint") %></p>
+  </div>
+<% else %>
+  <ul style="list-style: none;">
+    <% @entries.each do |calls| %>
+      <% call = calls.first %>
+      <% name = follow_up_name(call) %>
+      <li class="card" id="to_call_back_<%= call.id %>">
+        <%# The way to the recording: a finger needs 44 px, which the margin takes back from the layout. %>
+        <h2 style="font-size: 1.125rem; margin: -0.75rem 0; overflow-wrap: anywhere;"><%= link_to name, admin_call_path(call), style: "display: inline-block; padding: 0.75rem 0;" %></h2>
+        <p style="margin-top: 0.25rem; font-size: 0.875rem; color: var(--text-muted);">
+          <%= follow_up_time(call) %><% if calls.many? %> · <%= t("follow_up.calls", count: calls.size) %><% end %>
+        </p>
+        <% if (identity = unverified_identity(call)) %>
+          <p style="margin-top: 0.25rem; font-size: 0.875rem; color: var(--text-muted); overflow-wrap: anywhere;"><%= identity %></p>
+        <% end %>
+        <p style="margin: 0.75rem 0; font-size: 1rem; line-height: 1.5; overflow-wrap: anywhere;"><%= call.follow_up_reason %></p>
+        <div class="actions">
+          <% if call.listable_number? %>
+            <%= link_to t("follow_up.call_back"), "tel:#{PhoneNumberNormalizer.e164(call.from_number)}", class: "btn btn-primary",
+                        aria: { label: t("follow_up.call_back_name", name: name) } %>
+          <% else %>
+            <span style="font-size: 0.875rem; color: var(--text-muted);"><%= t("follow_up.no_number") %></span>
+          <% end %>
+          <%= render "admin/calls/handled_button", call: call, list: true %>
+        </div>
+      </li>
+    <% end %>
+  </ul>
+<% end %>

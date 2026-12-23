@@ -52,6 +52,7 @@
   <dl class="detail-grid">
     <dt><%= t("admin.profiles.details.ntfy_url") %></dt><dd><%= current_tenant.ntfy_url || t("admin.profiles.none") %></dd>
     <dt><%= t("admin.profiles.details.ntfy_priority") %></dt><dd><%= current_tenant.ntfy_priority %></dd>
+    <dt><%= t("follow_up.profile.label") %></dt><dd><%= current_tenant.follow_up_hour ? format("%02d:00", current_tenant.follow_up_hour) : t("follow_up.profile.none") %></dd>
   </dl>
 </div>
 

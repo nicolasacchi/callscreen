@@ -1,42 +1,82 @@
-<% content_for :title, t("admin.calls.show.title") %>
-<h1><%= t("admin.calls.show.title") %></h1>
+<% caller_name = CallPushText.new(@call).caller_name %>
+<% content_for :title, t("admin.calls.show.title", caller: caller_name) %>
+<h1><%= @call.contact ? link_to(caller_name, admin_contact_path(@call.contact)) : caller_name %></h1>
 
-<div class="card">
-  <dl class="detail-grid">
-    <dt><%= t("admin.calls.show.call_sid") %></dt>
-    <dd><%= @call.call_sid %></dd>
+<%# What the owner wants to know after tapping a push: who, when, what they
+    want, and the way to answer. %>
+<section class="card" style="display: grid; gap: 0.75rem; overflow-wrap: anywhere;" aria-label="<%= t("admin.calls.show.the_call") %>">
+  <% number_info = CallerNumberInfo.describe(@call.from_number, locale: I18n.locale) %>
+  <% shown_number = phone_link(@call.from_number) if @call.listable_number? && caller_name != @call.from_number %>
+  <% if shown_number || number_info %>
+    <p><%= safe_join([ shown_number, number_info ].compact, " · ") %></p>
+  <% end %>
 
-    <dt><%= t("admin.columns.from") %></dt>
-    <dd>
-      <%= phone_link(@call.from_number) %>
-      <% if @call.contact %>
-        (<%= link_to @call.contact.display_name, admin_contact_path(@call.contact) %>)
+  <p>
+    <time datetime="<%= @call.created_at.iso8601 %>"><%= admin_time(@call.created_at) %></time>
+    <% if @call.duration_seconds.to_i.positive? %>
+      · <%= t("admin.calls.seconds", value: @call.duration_seconds) %>
+    <% end %>
+    <%= call_status_badge(@call) %>
+    <% if @call.kept_at %>
+      <span class="badge badge-legit"><%= t("admin.calls.show.kept_badge") %></span>
+    <% end %>
+  </p>
+
+  <% if (identity = unverified_identity(@call)) %>
+    <p style="color: var(--text-muted);"><%= identity %></p>
+  <% end %>
+
+  <% if @call.ai_summary %>
+    <p id="call-summary" style="font-size: 1rem; font-weight: 600;"><%= @call.ai_summary %></p>
+  <% end %>
+
+  <% transcripts = call_transcripts(@call) %>
+  <% recorded = @call.recording_local_path.present? || @call.recording_url.present? %>
+  <% if call_audio?(@call) %>
+    <div>
+      <audio controls preload="metadata" style="display: block; width: 100%;" aria-label="<%= t("admin.calls.show.recording") %>">
+        <source src="<%= recording_path(@call.id) %>" type="audio/wav">
+      </audio>
+      <% if @call.recording_local_path.blank? %>
+        <small style="color: var(--text-muted);"><%= t("admin.calls.show.recording_cached") %></small>
       <% end %>
-    </dd>
+    </div>
+  <% elsif @call.recording_lost? && !@call.recording_expired? %>
+    <p><%= t("follow_up.message_lost") %></p>
+  <% elsif recorded %>
+    <p style="color: var(--text-muted);"><%= t("admin.calls.show.recording_expired") %></p>
+  <% elsif transcripts.empty? && !CallEraser.in_progress?(@call) %>
+    <p style="color: var(--text-muted);"><%= t("admin.calls.show.no_message") %></p>
+  <% end %>
 
-    <dt><%= t("admin.calls.show.to") %></dt>
-    <dd><%= @call.to_number %></dd>
-
-    <dt><%= t("admin.columns.status") %></dt>
-    <dd><%= call_status_badge(@call.status) %></dd>
-
-    <dt><%= t("admin.columns.time") %></dt>
-    <dd><%= admin_time(@call.created_at) %></dd>
-
-    <dt><%= t("admin.columns.duration") %></dt>
-    <dd><%= @call.duration_seconds ? t("admin.calls.seconds", value: @call.duration_seconds) : "-" %></dd>
-
-    <% if @call.selected_phrase_slug.present? %>
-      <dt><%= t("admin.calls.show.played_phrase") %></dt>
-      <dd><code><%= @call.selected_phrase_slug %></code></dd>
+  <%# Before the transcript: two minutes of speech would push the buttons off a phone's screen. %>
+  <div class="actions">
+    <% if @call.listable_number? %>
+      <%= link_to t("admin.calls.show.call_back"), "tel:#{PhoneNumberNormalizer.e164(@call.from_number)}", class: "btn btn-primary" %>
     <% end %>
-
-    <% if @call.selected_voice.present? %>
-      <dt><%= t("admin.calls.show.voice") %></dt>
-      <dd><code><%= @call.selected_voice %></code></dd>
+    <% if (whatsapp = whatsapp_url(@call.from_number)) %>
+      <%= link_to t("admin.calls.show.whatsapp"), whatsapp, class: "btn", rel: "noopener" %>
     <% end %>
-  </dl>
-</div>
+    <%= render "admin/calls/handled_button", call: @call %>
+  </div>
+
+  <% transcripts.each do |label, text| %>
+    <div>
+      <h3 style="margin-bottom: 0.25rem;">
+        <%= t("admin.calls.show.#{label}") %>
+        <% if @call.spoken_language_name %>
+          <small style="color: var(--text-muted); font-weight: 400;"><%= t("admin.calls.show.in_language", language: @call.spoken_language_name) %></small>
+        <% end %>
+      </h3>
+      <p style="white-space: pre-wrap;"><%= text %></p>
+    </div>
+  <% end %>
+</section>
+
+<%# Blocking from here also marks the call as spam, and with auto-report on
+    publishes the number to every tenant's spam list. %>
+<% confirm_block = t(@call.tenant.auto_report_spam_globally? ? "admin.calls.show.block_and_report_confirm" : "admin.calls.show.block_confirm", number: @call.from_number) %>
+<%= render "admin/shared/call_policy", current: @call_policy, url: call_policy_admin_call_path(@call), confirm_block: confirm_block %>
 
 <% explanation = routing_explanation(@call) %>
 <% if explanation.any? %>
@@ -46,19 +86,13 @@
   </div>
 <% end %>
 
-<%# Blocking from here also marks the call as spam, and with auto-report on
-    publishes the number to every tenant's spam list. %>
-<% confirm_block = t(@call.tenant.auto_report_spam_globally? ? "admin.calls.show.block_and_report_confirm" : "admin.calls.show.block_confirm", number: @call.from_number) %>
-<%= render "admin/shared/call_policy", current: @call_policy, url: call_policy_admin_call_path(@call), confirm_block: confirm_block %>
-
-<% if @call.screening_transcript.present? %>
+<% no_answer = @call.ai_classification&.dig("error") %>
+<% if no_answer %>
   <div class="card">
-    <h3><%= t("admin.calls.show.screening_transcript") %></h3>
-    <p style="white-space: pre-wrap;"><%= @call.screening_transcript %></p>
+    <h3><%= t("admin.calls.show.ai_classification") %></h3>
+    <p><%= t("pushes.classifier_unavailable") %></p>
   </div>
-<% end %>
-
-<% if @call.ai_classification.present? %>
+<% elsif @call.verdict? %>
   <div class="card">
     <h3><%= t("admin.calls.show.ai_classification") %></h3>
     <dl class="detail-grid">
@@ -68,20 +102,6 @@
       <dd><%= @call.confidence_pct ? "#{@call.confidence_pct}%" : "-" %></dd>
       <dt><%= t("admin.calls.show.reason") %></dt>
       <dd><%= @call.ai_reason %></dd>
-      <% if @call.declared_caller_name.present? %>
-        <dt><%= t("admin.calls.show.stated_name") %></dt>
-        <dd>
-          <%= @call.declared_caller_name %>
-          <small style="color: var(--text-muted);"><%= t("admin.calls.show.stated_hint") %></small>
-        </dd>
-      <% end %>
-      <% if @call.declared_caller_org.present? %>
-        <dt><%= t("admin.calls.show.stated_org") %></dt>
-        <dd>
-          <%= @call.declared_caller_org %>
-          <small style="color: var(--text-muted);"><%= t("admin.calls.show.stated_hint") %></small>
-        </dd>
-      <% end %>
     </dl>
   </div>
 <% end %>
@@ -136,8 +156,71 @@
   </div>
 <% end %>
 
-<div class="card">
-  <h3><%= t("admin.calls.show.cost") %></h3>
+<div class="actions" style="margin-bottom: 1rem;">
+  <% unless @call.spam? %>
+    <%# With auto-report on, this also publishes the number to every tenant's spam list. %>
+    <%= button_to t("admin.calls.show.mark_spam"), mark_spam_admin_call_path(@call), class: "btn btn-danger btn-sm",
+                  data: (@call.tenant.auto_report_spam_globally? ? { turbo_confirm: t("admin.calls.show.mark_spam_confirm", number: @call.from_number) } : {}) %>
+  <% end %>
+  <% unless @call.legit? %>
+    <%= button_to t("admin.calls.show.mark_legit"), mark_legit_admin_call_path(@call), class: "btn btn-sm" %>
+  <% end %>
+  <%= link_to t("admin.actions.back"), admin_calls_path, class: "btn btn-sm" %>
+</div>
+
+<section class="card" aria-labelledby="call-retention-heading">
+  <h3 id="call-retention-heading"><%= t("admin.calls.show.retention.title") %></h3>
+  <% retention = call_retention_sentence(@call) %>
+  <% if retention %>
+    <p style="margin-bottom: 0.75rem;"><%= retention %></p>
+  <% end %>
+  <div class="actions">
+    <% if @call.kept_at %>
+      <%= button_to t("admin.calls.show.unkeep"), keep_admin_call_path(@call), params: { undo: 1 }, class: "btn btn-sm" %>
+    <% elsif retention %>
+      <%= button_to t("admin.calls.show.keep"), keep_admin_call_path(@call), class: "btn btn-sm" %>
+    <% end %>
+    <% if call_audio?(@call) %>
+      <%= link_to t("admin.calls.show.download"), recording_path(@call.id, download: 1), class: "btn btn-sm", data: { turbo: false } %>
+    <% end %>
+    <% unless CallEraser.in_progress?(@call) %>
+      <div style="margin-left: auto;">
+        <%= button_to t("admin.actions.delete"), admin_call_path(@call), method: :delete, class: "btn btn-danger btn-sm",
+                      data: { turbo_confirm: t("admin.calls.show.delete_confirm") } %>
+      </div>
+    <% end %>
+  </div>
+  <% if CallEraser.in_progress?(@call) %>
+    <p style="margin-top: 0.75rem; color: var(--text-muted);"><%= t("admin.calls.flash.in_progress") %></p>
+  <% end %>
+</section>
+
+<details class="card" id="call-technical">
+  <summary style="cursor: pointer; min-height: 44px; line-height: 44px;"><%= t("admin.calls.show.technical") %></summary>
+  <dl class="detail-grid" style="margin-top: 0.75rem;">
+    <dt><%= t("admin.calls.show.call_sid") %></dt>
+    <dd><%= @call.call_sid %></dd>
+
+    <dt><%= t("admin.calls.show.to") %></dt>
+    <dd><%= @call.to_number %></dd>
+
+    <% if @call.selected_phrase_slug.present? %>
+      <dt><%= t("admin.calls.show.played_phrase") %></dt>
+      <dd><code><%= @call.selected_phrase_slug %></code></dd>
+    <% end %>
+
+    <% if @call.selected_voice.present? %>
+      <dt><%= t("admin.calls.show.voice") %></dt>
+      <dd><code><%= @call.selected_voice %></code></dd>
+    <% end %>
+
+    <% if no_answer %>
+      <dt><%= t("admin.calls.show.ai_error") %></dt>
+      <dd><%= @call.ai_reason %></dd>
+    <% end %>
+  </dl>
+
+  <h3 style="margin-top: 1.5rem;"><%= t("admin.calls.show.cost") %></h3>
   <dl class="detail-grid">
     <dt><%= t("admin.calls.show.telnyx_voice") %></dt>
     <dd>
@@ -160,39 +243,4 @@
     <dt><%= t("admin.calls.show.total") %></dt>
     <dd><strong><%= number_to_currency(@call.total_cost_usd, unit: "$", precision: 4) %></strong></dd>
   </dl>
-</div>
-
-<% if @call.voicemail_transcript.present? %>
-  <div class="card">
-    <h3><%= t("admin.calls.show.voicemail_transcript") %></h3>
-    <p style="white-space: pre-wrap;"><%= @call.voicemail_transcript %></p>
-  </div>
-<% end %>
-
-<% if @call.recording_local_path.present? || @call.recording_url.present? %>
-  <div class="card">
-    <h3><%= t("admin.calls.show.recording") %></h3>
-    <% if @call.recording_expired? %>
-      <p style="color: var(--text-muted);"><%= t("admin.calls.show.recording_expired") %></p>
-    <% else %>
-      <audio controls preload="metadata" style="width: 100%;">
-        <source src="<%= recording_path(@call.id) %>" type="audio/wav">
-      </audio>
-      <% if @call.recording_local_path.blank? %>
-        <small style="color: var(--text-muted);"><%= t("admin.calls.show.recording_cached") %></small>
-      <% end %>
-    <% end %>
-  </div>
-<% end %>
-
-<div class="actions" style="margin-top: 1rem;">
-  <% unless @call.spam? %>
-    <%# With auto-report on, this also publishes the number to every tenant's spam list. %>
-    <%= button_to t("admin.calls.show.mark_spam"), mark_spam_admin_call_path(@call), class: "btn btn-danger btn-sm",
-                  data: (@call.tenant.auto_report_spam_globally? ? { turbo_confirm: t("admin.calls.show.mark_spam_confirm", number: @call.from_number) } : {}) %>
-  <% end %>
-  <% unless @call.legit? %>
-    <%= button_to t("admin.calls.show.mark_legit"), mark_legit_admin_call_path(@call), class: "btn btn-sm" %>
-  <% end %>
-  <%= link_to t("admin.actions.back"), admin_calls_path, class: "btn btn-sm" %>
-</div>
+</details>

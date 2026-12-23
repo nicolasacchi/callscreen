@@ -39,7 +39,7 @@
       <% @calls.each do |call| %>
         <tr>
           <td><%= link_to admin_time(call.created_at), admin_call_path(call) %></td>
-          <td><%= call_status_badge(call.status) %></td>
+          <td><%= call_status_badge(call) %></td>
           <td class="truncate"><%= truncate(call.screening_transcript, length: 80) %></td>
           <td><%= call.duration_seconds ? t("admin.calls.seconds", value: call.duration_seconds) : "-" %></td>
         </tr>

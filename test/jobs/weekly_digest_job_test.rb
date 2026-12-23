@@ -33,9 +33,46 @@ class WeeklyDigestJobTest < ActiveJob::TestCase
     assert_equal 1, @pushes.size
     push = @pushes.first
     assert_includes title(push), "Your week: 7 calls"
-    assert_equal [ "Let through: 2", "Messages left: 3", "Screened: 3", "Spam stopped: 2", "Cost: $0.14" ],
+    assert_equal [ "Let through: 2", "Messages left: 3", "Messages still open: 3", "Screened: 3", "Spam stopped: 2", "Cost: $0.14" ],
                  body(push).lines(chomp: true)
     assert_equal "#{NtfyNotifier.app_url}/admin/calls", push.headers["Click"]
+  end
+
+  test "counts only the messages of this week that are still open, and says nothing when none is" do
+    message = { status: :completed, recording_url: "https://example.com/1.wav" }
+    add_call(**message, from: "+393330000001")
+    done = add_call(**message, from: "+393330000002")
+    add_call(**message, from: "+393330000003", created_at: 9.days.ago)
+    done.handle!
+
+    deliver_digests
+    assert_includes body(@pushes.last), "Messages left: 2\nMessages still open: 1\n"
+
+    Call.find_each(&:handle!)
+    travel(1.week) do
+      add_call
+      deliver_digests
+    end
+    assert_equal 2, @pushes.size
+    refute_includes body(@pushes.last), "still open"
+  end
+
+  test "names at most five blocked numbers that kept calling, those who called most first" do
+    blocked = { status: :spam, ai_classification_source: "blacklist", routing: { "disposition" => "spam" } }
+    6.times { |i| add_call(**blocked, from: "+39333000020#{i}") }
+    2.times { add_call(**blocked, from: "+393330000204") }
+    2.times { add_call(**blocked, ai_classification_source: "railsdav", from: contacts(:spammer).phone, contact: contacts(:spammer)) }
+    contacts(:spammer).update!(name: "Call center")
+    # Announced by a push of their own.
+    3.times { add_call(**blocked, ai_classification_source: "llm", from: "+393330000300") }
+    4.times { add_call(**blocked, tenant: @other, from: "+393330000301") }
+
+    deliver_digests
+
+    lines = body(@pushes.sole).lines(chomp: true)
+    start = lines.index("Blocked, but kept calling:")
+    assert_equal [ "• +393330000204 (3)", "• Call center (2)", "• +393330000200 (1)", "• +393330000201 (1)",
+                   "• +393330000202 (1)", "Cost: $0.00" ], lines[(start + 1)..]
   end
 
   test "names who called more than once and never got through or left a message" do
@@ -48,11 +85,13 @@ class WeeklyDigestJobTest < ActiveJob::TestCase
     add_call(from: "+393330000004", status: :completed, routing: { "disposition" => "ring", "ring" => "answered" })
     2.times { add_call(from: "+393330000005", status: :spam) }
     2.times { add_call(from: "anonymous") }
+    3.times { add_call(from: "+393330000006") }
+    add_call(from: "+393330000006", status: :spam, ai_classification_source: "rate_limit")
 
     deliver_digests
 
     listed = body(@pushes.first).lines(chomp: true).select { |line| line.start_with?("•") }
-    assert_equal [ "• +393330000001 (3)", "• Mario Rossi (2)" ], listed
+    assert_equal [ "• +393330000006 (4)", "• +393330000001 (3)", "• Mario Rossi (2)" ], listed
   end
 
   test "lists at most five people" do
@@ -131,6 +170,7 @@ class WeeklyDigestJobTest < ActiveJob::TestCase
   end
 
   test "a run delayed past midnight still sends the week it was due for, and the next one too" do
+    @owner.update_columns(quiet_from_hour: 22, quiet_to_hour: 7, time_zone: "Europe/Rome")
     sunday = Time.zone.local(2026, 12, 20, 18, 30)
     travel_to(sunday - 1.hour) { add_call }
     travel_to(sunday + 8.hours) do
@@ -140,6 +180,7 @@ class WeeklyDigestJobTest < ActiveJob::TestCase
       perform_enqueued_jobs { late.perform_now }
     end
     assert_includes title(@pushes.sole), "Your week: 1 call"
+    assert_equal "low", @pushes.sole.headers["Priority"], "no sound at night"
 
     travel_to(sunday + 7.days) { deliver_digests }
     assert_equal 2, @pushes.size

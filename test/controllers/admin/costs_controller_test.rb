@@ -113,6 +113,23 @@ module Admin
       assert_match "Month to date", @response.body
     end
 
+    test "the money spent on a deleted call stays in the totals" do
+      login_as(@tenant)
+      figures = lambda do |**params|
+        get admin_costs_url(**params)
+        assert_response :success
+        css_select(".stat-card .value, .stat-card .label").map { |node| node.text.squish }
+      end
+      before = [ figures.call, figures.call(tenant_id: @tenant.id), figures.call(tenant_id: @other.id) ]
+      assert_includes before.first, "$0.0036"
+
+      call = Call.find_by!(call_sid: "cost-test-default-1")
+      call.update_columns(flow_state: "done")
+      assert CallEraser.call(call, actor: @tenant)
+
+      assert_equal before, [ figures.call, figures.call(tenant_id: @tenant.id), figures.call(tenant_id: @other.id) ]
+    end
+
     test "renders without errors when there are no calls in the window" do
       Call.delete_all
       login_as(@tenant)

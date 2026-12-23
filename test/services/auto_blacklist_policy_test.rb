@@ -37,6 +37,21 @@ class AutoBlacklistPolicyTest < ActiveSupport::TestCase
     assert_equal 3, d.threshold
   end
 
+  test "calls rejected by the burst limit do not count" do
+    seed_spam(3)
+    @tenant.calls.where("call_sid LIKE 'ab-_'").update_all(ai_classification_source: "rate_limit")
+    refute AutoBlacklistPolicy.decide(@call).blacklist?
+
+    @tenant.calls.where("call_sid LIKE 'ab-_'").update_all(ai_classification_source: "llm")
+    assert_equal 4, AutoBlacklistPolicy.decide(@call).count
+  end
+
+  test "spam older than the window does not count" do
+    seed_spam(3)
+    @tenant.calls.where("call_sid LIKE 'ab-_'").update_all(created_at: 8.days.ago)
+    refute AutoBlacklistPolicy.decide(@call).blacklist?
+  end
+
   test "nil threshold disables auto-blacklist" do
     @tenant.update!(auto_blacklist_threshold: nil)
     seed_spam(10)
